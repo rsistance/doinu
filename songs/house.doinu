@@ -1,0 +1,65 @@
+# House: four-on-the-floor kick, off-beat open hat, organ bass, chord stabs.
+# Change `key` first (everything is degrees and chord tones), then the `prog`
+# line for a new mood, then the `stabs` rhythm for a new groove.
+title Late Checkout
+bpm 124
+key C minor
+swing 0.54
+reverb size=0.55 decay=0.5 damp=0.45
+delay time=3/16 feedback=0.35
+master gain=-3
+
+inst kick   kick.909
+inst clap   clap.808
+inst hat    hat.closed
+inst ohat   hat.open
+inst shake  shaker level=-3
+inst crash  crash
+inst bass   bass.organ
+inst stab   keys.stab level=3
+inst organ  keys.house level=2
+inst pad    pad.warm
+inst rise   fx.riser level=6
+inst roll   snare.909 level=-5
+
+prog main  i7 | VImaj7 | IIImaj7 | VII
+
+pattern four
+  kick   x... x... x... x...
+
+pattern top
+  clap   .... x... .... x...  | .... x... .... x.. o?
+  hat    o.xo o.xo o.xo o.xo  | o.xo o.xo o.xo o.x x?
+  ohat   ..x. ..x. ..x. ..x.
+  shake  x.xX x.xX x.xX x.xX
+
+pattern bassline
+  bass   @1 . . @1  . . @1 .  . @1' . @1  . . @3 .
+  bass   @1 . . @1  . . @1 .  . @1' . @1  . @3 . @1'
+  bass   @1 . . @1  . . @1 .  . @1' . @1  . . @3 .
+  bass   @1 . . @1  . . @1 .  . @3 . @1  . @3, . @1
+
+pattern stabs
+  stab   . . @ .  . @ . .  . . @ .  . . . @?60
+
+pattern organ_hook
+  organ  . . . @  . . @ .  . . . .  @ . . .  |  . . . @  . . @ .  . @ . .  . . . .
+
+pattern bed
+  pad    @ _ _ _ _ _ _ _
+
+pattern lift
+  rise   .... | % | % | 1 _ _ _
+  roll   .... .... .... ....  | % | .... .... x... x...  | x.x. x.x. x*2 x*2 x*2 x*4
+
+pattern hit
+  crash  x... .... .... ....  | .... | % | %
+
+song
+  intro:   four top prog=main x2 -clap -ohat -shake
+  groove:  four top bassline hit prog=main x2 -shake
+  build:   four top bassline stabs lift prog=main x2 -shake
+  peak:    four top bassline stabs organ_hook hit prog=main x4
+  break:   stabs bed lift prog=main x2
+  peak2:   four top bassline stabs organ_hook bed hit prog=main x4
+  outro:   four top bassline hit prog=main x2 -clap -shake

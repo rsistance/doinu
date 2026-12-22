@@ -1,0 +1,73 @@
+# Dark slow-burn techno. The grand piano carries the motif: low and sparse
+# over the dark progression, an octave higher over the open one at the peaks.
+title Black Lacquer
+bpm 126
+key D minor
+reverb size=0.8 decay=0.7 damp=0.5
+delay time=3/16 feedback=0.4
+
+inst kick    kick.hard level=-7
+inst sub     bass.sub level=-9 locut=40
+inst hat     hat.closed level=3
+inst ohat    hat.open level=2
+inst clap    clap.tight reverb=0.3
+inst tom     tom.low reverb=0.3
+inst acid    bass.acid level=-2
+inst drone   pad.dark oct=3 locut=150
+inst strings pad.strings level=-2 reverb=0.5
+inst piano   tuned:vcsl/grandpiano/09_JHPiano_Sus_Close_C4_vl2_rr1.wav root=60 oct=4 level=3 reverb=0.4 delay=0.25
+inst rise    fx.riser level=6
+inst crash   crash
+
+prog dark  i | i | i | i | VI | VI | iv | v
+prog open  VI | VII | i | i | iv | VI | VII | v
+
+pattern four
+  kick   x... x... x... x...
+
+pattern rumble
+  sub    . @1 @1 @1  . @1 @1 @1  . @1 @1 @1  . @1 @1 @1   gate=0.6
+
+pattern hats
+  hat    ..x. ..x. ..x. ..x o?  | ..x. ..xo ..x. ..x.
+  ohat   .... .... .... ..x.  | .... | .... | ....
+
+pattern ride_hats
+  hat    o.xo o.xo o.xo o.x o?
+  ohat   ..x. ..x. ..x. ..x.
+
+pattern claps
+  clap   .... x... .... x...
+
+pattern acid_line
+  acid   @1 . @1 @1'  . @1 . @3~  @1 . @1'! .  @1 @1 . @2~
+
+pattern bed
+  drone  @1 _ _ _ | _ _ _ _
+
+pattern strs
+  strings  @ _ _ _
+
+pattern keys_dark
+  piano  5 . . 3  . . 1 .  |  . . . .  . . 2 3  |  5 . . 3  . . 1 .  |  . . 7, 1  _ . . .
+  piano  6 . . 3  . . 1 .  |  . . . .  . . 1 3  |  4 . . 6  . . 1' .  |  7 . . 5  . . 2 .
+
+pattern keys_open
+  piano  1' . . 6  . . 3 .  |  2' . . 7  . . 4 .  |  3' . . 1'  . . 5 .  |  . . 5 1'  _ _ . .
+  piano  1' . . 6  . . 4 .  |  3' . . 1'  . . 6 .  |  2' . . 7  . . 4 .  |  2' _ . 7  . . 5 .
+
+pattern lift
+  rise   1 _ _ _ | _ _ _ _
+  tom    .... | x... x... x.x. x*2 x*2 x*2 x*4
+
+pattern hit
+  crash  x... .... .... ....
+
+song
+  intro:   four bed keys_dark prog=dark piano.level=-8>0 drone.hicut=300>2500
+  build:   four rumble hats bed acid_line prog=dark acid.hicut=300>900
+  tease:   four rumble hats claps bed acid_line keys_dark prog=dark acid.hicut=900>4000 end=lift
+  peak:    four rumble ride_hats claps acid_line strs keys_open prog=open x2 start=hit acid.hicut=12000
+  break:   bed strs keys_dark prog=dark strings.hicut=500>6000 end=lift
+  peak2:   four rumble ride_hats claps acid_line bed strs keys_open prog=open x2 start=hit acid.hicut=12000
+  outro:   four rumble hats bed keys_dark prog=dark start=hit piano.level=0>-10 drone.hicut=2500>400

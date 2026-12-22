@@ -1,0 +1,89 @@
+# Track 5 of 'Itsasargi' - the closing piece. Almost beatless: warm pads, a lullaby
+# piano motif that returns varied, soft sub, a faint half-time pulse in the middle,
+# and a long fade into reverb. About four minutes.
+title Azken Argia
+bpm 70
+key G major
+reverb size=0.95 decay=0.9 damp=0.4
+delay time=3/8 feedback=0.5
+
+inst bed    pad.warm      attack=2 release=4
+inst halo   pad.shimmer   attack=3 release=5 pan=0.25 level=-3
+inst keys   keys.piano    reverb=0.5 delay=0.3 pan=-0.1 human=0.3
+inst bell   bell.celesta  reverb=0.6 delay=0.4 pan=0.35
+inst harp   pluck.harp    reverb=0.5 delay=0.35 pan=-0.4
+inst deep   bass.sub      attack=0.8 release=2 level=-4
+inst wind   fx.wind       level=-4
+inst kick   kick.soft     level=-3
+inst rim    rim           level=-8 reverb=0.5 pan=0.15
+inst shk    shaker        level=-10 reverb=0.4 pan=-0.3 human=0.6
+
+prog main   Imaj7 | vi7 | IVmaj7 | V6 | Imaj7 | iii7 | IVmaj7 | Vsus4
+prog turn   IVmaj7 | IVmaj7 | vi7 | vi7 | ii7 | ii7 | Vsus4 | V
+prog still  Imaj7 | IVmaj7 | Imaj7 | Imaj7
+
+# --- beds --------------------------------------------------------------------
+pattern wash
+  bed    @ _ _ _
+
+pattern breath
+  wind   1 _ _ _ | _ _ _ _ | _ _ _ _ | _ _ . .
+
+pattern glow
+  halo   . . @3 _ | _ _ _ . | . . @1' _ | _ _ _ .
+  halo   . . @2 _ | _ _ _ . | . . @3 _  | _ @1' _ .
+
+pattern floor
+  deep   @1 _ _ .
+
+# --- the lullaby ---------------------------------------------------------------
+# first time: only half the phrase, with long gaps
+pattern tune_few
+  keys   3 . 5 . 3 _ . .   | . . . . . . . .     | 6 . 1' . 6 _ . .  | . . . . . . . .
+  keys   3 . 5 . 3 _ . .   | . . . . . . . .     | 1' . 6 . 4 _ . .  | 2 _ _ _ . . . .
+
+pattern tune
+  keys   3 . 5 . 3 _ . .   | 3 . 5 . 1' _ _ .    | 6 . 1' . 6 _ . .  | 5 . 3 . 2 _ _ .
+  keys   3 . 5 . 3 _ . .   | 5 . 7 . 2' _ _ .    | 1' . 6 . 4 . 6 .  | 2 _ _ _ . . . .
+
+pattern tune_turn
+  keys   6 . 1' . 3' _ _ . | . . . . 1' . 6 .    | 5 . 1' . 3' _ _ . | . . . . 7 . 5 .
+  keys   4 . 6 . 1' _ _ .  | . . 6 . 4 _ . .     | 5 . 1' . 2' _ _ _ | 7 _ _ _ . . . .
+
+pattern tune_high
+  keys   3 . 5 . 3 . 5 7   | 1' _ . 7 5 _ _ .    | 6 . 1' . 6 . 1' 3' | 2' _ . 7 5 _ _ .
+  keys   3' . 5' . 3' _ . . | 2' . 7 . 5 _ _ .   | 1' . 6 . 4 . 6 .  | 5 _ . . 2 _ _ _
+
+pattern tune_last
+  keys   3 . 5 . 3 _ . .   | 6 . 1' . 6 _ . .    | 3 . 2 . 1 _ _ _   | . . . . . . . .
+
+# --- answers -------------------------------------------------------------------
+pattern echo
+  bell   . . . . . . 5 7   | . . . . . . . .     | . . . . . . 3' 1' | . . . . . . . 2'?60
+  bell   . . . . . . 5 7   | . . . . . . . .     | . . . . . . . .   | . . 5 . 1' . 2' _
+
+pattern cradle
+  bell   3 . 5 . 3 _ . .   | . . . . . . . .     | 6 . 1' . 6 _ . .  | . . . . . . . .
+  bell   3 . 5 . 3 _ . .   | . . . . . . 7?60 .  | 1' . 6 . 4 _ . .  | 2 _ _ _ . . . .
+
+pattern strings
+  harp   . . . . @1 . @3 . | @2' _ _ _ . . . .
+
+pattern strings_up
+  harp   @1 . @3 . @2' . @3' . | @1' _ _ _ . . @3?60 .
+
+# --- a faint half-time pulse -----------------------------------------------------
+pattern pulse
+  kick   x... .... ..o. ....
+  rim    .... .... x... ....
+  shk    ..o. ..o. ..o. .o?50 ..
+
+song
+  beacon:  wash breath prog=still x2 bed.hicut=300>1600 bed.level=-10>-2
+  first:   wash breath floor tune_few prog=main bed.hicut=1600>4000 deep.level=-14>-4
+  lull:    wash glow floor tune prog=main bed.hicut=4000>9000 halo.level=-14>-3
+  tide:    wash glow floor tune echo pulse prog=main x2 kick.level=-12>-3 rim.level=-18>-8 shk.level=-20>-10
+  turn:    wash glow floor tune_turn strings breath prog=turn bed.hicut=9000>3000 keys.reverb=0.5>0.7
+  peak:    wash glow floor tune_high echo strings_up pulse prog=main bed.hicut=3000>12000 halo.level=-3>0
+  ebb:     wash glow floor cradle breath prog=main bed.hicut=9000>2500 halo.level=-3>-14 deep.level=-4>-10 bell.reverb=0.6>0.85
+  light:   wash breath tune_last prog=still x2 bed.hicut=2500>500 bed.level=0>-30 bed.reverb=0.3>1 keys.level=0>-24 keys.reverb=0.6>1 wind.level=-4>-30

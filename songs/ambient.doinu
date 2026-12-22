@@ -1,0 +1,73 @@
+# Ambient, no drums: slow lydian pads over a drone, glass bells, harp, long reverb.
+# Change `key` first (try `A minor` or `F major`), then the chords in `prog drift`
+# (two bars per chord). The `?` numbers set how often the sparse notes appear.
+title Low Tide
+bpm 70
+key C lydian
+reverb size=0.95 decay=0.9 damp=0.35
+delay time=3/8 feedback=0.55
+
+inst drone  pad.drone
+inst bed    pad.warm     attack=2.5 release=4
+inst halo   pad.shimmer  attack=3 release=5 pan=0.25
+inst bell   bell.glass   decay=1.6 reverb=0.6 delay=0.4 pan=-0.2
+inst chime  bell.chime   reverb=0.7 pan=0.5 human=1
+inst harp   pluck.harp   reverb=0.5 delay=0.35 pan=-0.4
+inst deep   bass.sub     attack=1.2 release=2 level=-5
+inst wind   fx.wind
+
+prog drift  Imaj7 | Imaj7 | II | II | vi7 | vi7 | Imaj7 | V6
+prog turn   vi7 | vi7 | iii7 | iii7 | II | II | V6 | V6
+prog still  Imaj7 | Imaj7 | II | Imaj7
+
+# --- beds --------------------------------------------------------------------
+pattern ground
+  drone  1 _ _ _ | _ _ _ _ | _ _ _ _ | _ _ _ _
+
+pattern breath
+  wind   1 _ _ _ | _ _ _ _ | _ _ _ _ | _ _ . .
+
+pattern wash
+  bed    @ _ _ _ | _ _ _ _
+
+# enters late in each chord and leaves early, so the two pads breathe in turn
+pattern glow
+  halo   . . @3 _ | _ _ _ .  | . . @1' _ | _ _ _ .
+  halo   . . @4 _ | _ _ _ .  | . . @3 _  | _ @1' _ .
+
+pattern floor
+  deep   @1 _ _ _ | _ _ _ .
+
+# --- sparse voices -------------------------------------------------------------
+pattern bells
+  bell   5 . . .  . . 7 .   | . . 3' .  . . . .    | 2' . . .  . . 4 .   | . . 6 .  . . . .
+  bell   3' . . .  . . 1' . | . . 5 .  . . . .     | 7 . . .  . . 5 .    | 2' . . .  . . . .
+
+pattern bells_few
+  bell   5 . . .  . . . .   | . . 3'?70 .  . . . . | 2' . . .  . . . .   | . . 6?60 .  . . . .
+  bell   3' . . .  . . . .  | . . . .  . . . .     | 7 . . .  . . 5?50 . | . . . .  . . . .
+
+pattern bells_last
+  bell   5 . . .  . . . .   | . . 3'?70 .  . . . . | 2' . . .  . . 7?50 . | 1' _ _ _  . . . .
+
+pattern bells_turn
+  bell   3' . . .  . . 1' . | . . 6 .  . . . .     | 4' . . .  3' . . .  | 2' . . .  . . 6 .
+  bell   7 . . .  . . 5 .   | . . 3 .  . . . .     | 4 . . .  . . 6 .    | 2' . . .  . . . .
+
+pattern chimes
+  chime  . . . .  . 5'?40 . . | . . 2'?30 .  . . . 7?30 | . . . .  . . . . | . 3'?40 . .  . . 6'?25 .
+
+pattern strings
+  harp   . . . .  @1 . @3 .   | @2' _ _ _  . . . .     | . . . .  . . . . | . . @3?60 .  @1'?60 _ _ _
+
+pattern strings_up
+  harp   @1 . @3 .  @2' . @4' . | @3' _ _ _  . . . .   | . . . .  @3 . @1' . | @2' _ _ _  . . @1'?50 .
+
+song
+  dawn:    ground breath chimes prog=still
+  emerge:  ground breath wash bells_few prog=drift
+  open:    ground breath wash glow bells strings chimes prog=drift
+  swell:   ground wash glow floor bells strings_up chimes prog=drift
+  turn:    wash glow floor bells_turn strings prog=turn
+  return:  ground breath wash glow floor bells strings_up chimes prog=drift
+  dusk:    ground breath wash bells_last chimes prog=still

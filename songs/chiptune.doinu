@@ -1,0 +1,115 @@
+# 8-bit chiptune: pulse lead, chord-tone arpeggios, square bass, noise drums.
+# Change `key` first (everything is degrees and chord tones), then `bpm`;
+# rewrite `pattern tune_chorus` to make the hook your own.
+title Pixel Parade
+bpm 150
+key C major
+reverb size=0.3 decay=0.3 damp=0.5
+delay time=3/16 feedback=0.3
+master gain=-3
+
+inst kick  kick.punch  crush=0.5 level=-3
+inst snare snare.808   crush=0.6
+inst hat   hat.tick    crush=0.4
+inst crash crash       crush=0.6
+inst rise  fx.riser    crush=0.5
+inst bass  bass.square
+inst arp   pluck.chip  pan=0.3 delay=0.1
+inst lead  lead.chip   vibrato=0.15 delay=0.2 locut=120
+inst harm  lead.square pan=-0.35 level=-5
+
+prog verse   I | V | vi | IV
+prog chorus  IV | V | iii | vi | IV | V | I | I
+prog bridge  vi | IV | I | V
+prog home    I
+
+# ---- drums ----
+pattern beat_light
+  kick   x... .... x... ....
+  hat    x.x. x.x. x.x. x.xo
+
+pattern beat
+  kick   x... ..x. x... .... | % | % | x... ..x. x... ..x.
+  snare  .... x... .... x... | % | % | .... x... .... x.xx
+  hat    x.xo x.xo x.xo x.x x?  | % | % | x.xo x.xo x.xo ....
+
+pattern beat_chorus
+  crash  X... .... .... .... | .... .... .... .... | % | % | % | % | % | %
+  kick   x... x.x. x... x... | x... x.x. x... x..x | % | % | % | % | x... x.x. x... x... | x... x... x.x. xxxx
+  snare  .... X... .... X... | .... X... .... X..o | % | % | % | % | .... X... .... X... | .... X... ..x. x*2 x*2 X*2 X*2
+  hat    x.xx x.xx x.xx x.xx | x.xx x.xx x.xx x.x x?
+
+pattern roll
+  rise   1 _ _ _ | _ _ _ _ | _ _ _ _ | _ _ _ _
+  kick   x... .... x... .... | x... .... x... .... | x... x... x... x... | x.x. x.x. .... ....
+  snare  .... .... .... .... | .... .... .... x... | x... x... x.x. x.x. | xxxx xxxx x*2 x*2 X*2 X*2  X*4 X*4 . .
+
+# ---- bass ----
+pattern bass_verse
+  bass   @1 . @1 .  @1' . @1 .  @1 . @1 .  @1' . @3 .
+
+pattern bass_chorus
+  bass   @1 . @1 @1  @1' . @1 @1  @1 . @1 @1  @1' . @3 @1'
+
+pattern bass_long
+  bass   @1 _ _ _  _ _ _ _  _ _ _ _  @3 _ _ _
+
+# ---- arpeggios: chord tones only ----
+pattern arp_up
+  arp    @1 @2 @3 @1'  @3 @2 @1 @2   @3 @1' @2' @1'  @3 @2 @3 @1'
+
+pattern arp_fast
+  arp    @1' @3 @2 @3  @1' @3 @2 @3  @2' @1' @3 @1'  @2' @1' @3 @2   oct=5
+
+pattern arp_slow
+  arp    @1 . @3 .  @2' . @3 .  @1' . @3 .  @2 . @3 .
+
+# ---- tunes ----
+# Verse: a two-note knock, a hop up, and a fall; answered a step lower.
+pattern tune_verse
+  lead   3 . 3 .  5 . 3 .  1 _ . .  3 . 5 .     | 2 . 2 .  5 . 2 .  7, _ . .  2 . 5 .
+  lead   1 . 1 .  3 . 6 .  5 _ . .  3 . 2 .     | 4 . 6 .  5 . 4 .  5 _ _ .  . . 6 7
+  lead   3 . 3 .  5 . 3 .  1' _ . .  7 . 5 .    | 2 . 2 .  5 . 7 .  2' _ . .  7 . 5 .
+  lead   1' . 7 .  6 . 5 .  3 . 5 .  6 _ . .    | 4 . 5 .  6 . 7 .  1' _ _ _  . . . .
+
+# Chorus: long note, echo, a leap; climbs each time and lands on the tonic.
+pattern tune_chorus
+  lead   1' _ _ .  6 . 1' .  2' _ 1' _  6 . . . | 7 _ _ .  5 . 7 .  2' _ 7 _  5 . . .
+  lead   5 _ _ .  3 . 5 .  7 _ 5 _  3 . 5 .     | 6 _ _ _  _ . 5 6  1' _ . 7  _ . 6 .
+  lead   1' _ _ .  6 . 1' .  2' _ 1' _  6 . . . | 2' _ _ .  7 . 2' .  3' _ 2' _  7 . 2' .
+  lead   3' _ 2' _  1' _ 7 _  1' _ _ _  _ _ . . | 5 6 7 1'  2' 1' 7 5  1'! _ . .  . . . .
+
+# Second voice in thirds/sixths under the chorus hook.
+pattern harm_chorus
+  harm   6 _ _ .  4 . 6 .  6 _ 6 _  4 . . .     | 5 _ _ .  2 . 5 .  7 _ 5 _  2 . . .
+  harm   3 _ _ .  7, . 3 .  5 _ 3 _  7, . 3 .   | 3 _ _ _  _ . 3 3  6 _ . 5  _ . 3 .
+  harm   6 _ _ .  4 . 6 .  6 _ 6 _  4 . . .     | 7 _ _ .  5 . 7 .  7 _ 7 _  5 . 7 .
+  harm   1' _ 7 _  5 _ 5 _  5 _ _ _  _ _ . .    | . . . .  . . . .  3! _ . .  . . . .
+
+pattern tune_bridge
+  lead   6 _ _ _  _ _ _ .  1' _ _ _  7 _ 6 _    | 4 _ _ _  _ _ _ .  6 _ _ _  5 _ 4 _
+  lead   3 _ _ _  _ _ _ .  5 _ _ _  3 _ 1 _     | 2 _ _ _  _ _ _ .  5 _ _ _  7 _ 2' _
+
+pattern tune_build
+  lead   6 . 6 .  1' . 6 .  6 . 6 .  1' . 6 .   | 6 . 6 .  1' . 6 .  6 . 1' .  2' . 1' .
+  lead   1' . 1' .  3' . 1' .  1' . 1' .  3' . 1' . | 2' . 2' .  2' . 2' .  2' 2' 2' 2'  . . . .
+
+pattern ending
+  crash  X... .... .... ....
+  kick   X... .... .... ....
+  bass   1 _ _ _  _ _ _ _  . . . .  . . . .
+  arp    1 3 5 1'  3' . . .  . . . .  . . . .
+  lead   1' _ _ _  _ _ _ _  . . . .  . . . .
+
+song
+  boot:    arp_up prog=verse
+  start:   arp_up bass_verse beat_light prog=verse
+  verse:   beat bass_verse arp_up tune_verse prog=verse
+  chorus:  beat_chorus bass_chorus arp_fast tune_chorus prog=chorus
+  verse2:  beat bass_verse arp_slow tune_verse prog=verse
+  chorus2: beat_chorus bass_chorus arp_fast tune_chorus harm_chorus prog=chorus
+  bridge:  arp_slow bass_long tune_bridge prog=bridge
+  build:   roll arp_up bass_verse tune_build prog=bridge
+  final:   beat_chorus bass_chorus arp_fast tune_chorus harm_chorus prog=chorus x2
+  outro:   beat_light arp_up bass_verse prog=verse -hat
+  end:     ending prog=home

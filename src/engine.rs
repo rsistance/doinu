@@ -1,0 +1,1014 @@
+//! The audio engine: a sequencer transport, a voice pool, one channel strip
+//! per instrument, two send effects and a master chain.
+//!
+//! [`Engine::process`] is the audio callback. It never allocates, locks or
+//! frees: programs arrive through [`Engine::load`] already built, and the one
+//! it replaces is handed back to the caller to drop elsewhere.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+use crate::dsp::{Rng, Svf, decay_coef};
+use crate::fx::{BandMeter, Chorus, Crusher, Glue, Limiter, PingPong};
+use crate::reverb::Reverb;
+use crate::sounds::Role;
+use crate::synth::{Core, Patch, Strike};
+
+pub const MAX_CHANNELS: usize = 32;
+pub const VOICES: usize = 72;
+const BLOCK: usize = 64;
+const STRING_LEN: usize = 4096;
+const PENDING: usize = 256;
+const VOICES_PER_CHANNEL: usize = 12;
+
+/// Everything the engine needs to know about one instrument.
+#[derive(Clone, Debug)]
+pub struct Channel {
+    pub name: String,
+    pub patch: Patch,
+    pub role: Role,
+    /// Linear gain: loudness calibration times the mixer level.
+    pub gain: f32,
+    /// -1 left .. 1 right.
+    pub pan: f32,
+    pub reverb: f32,
+    pub delay: f32,
+    /// How far the kick pushes this channel down, 0..1.
+    pub duck: f32,
+    /// Highpass in Hz, 0 for none.
+    pub locut: f32,
+    /// Lowpass in Hz, 0 for none.
+    pub hicut: f32,
+    pub crush: f32,
+    pub chorus: f32,
+    pub mono: bool,
+    /// Channels sharing a non-zero group cut each other off.
+    pub choke: u8,
+    /// Semitones added to every note.
+    pub tune: f32,
+    /// Random lateness per note, milliseconds.
+    pub human_ms: f32,
+    /// Random velocity spread, 0..1.
+    pub human_vel: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FxCfg {
+    pub reverb_size: f32,
+    pub reverb_decay: f32,
+    pub reverb_damp: f32,
+    pub delay_beats: f32,
+    pub delay_feedback: f32,
+    /// Linear gain into the master chain.
+    pub master: f32,
+}
+
+impl Default for FxCfg {
+    fn default() -> Self {
+        Self {
+            reverb_size: 0.55,
+            reverb_decay: 0.6,
+            reverb_damp: 0.4,
+            delay_beats: 0.75,
+            delay_feedback: 0.38,
+            master: 1.2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Event {
+    /// Beats from the start of the row.
+    pub beat: f64,
+    pub chan: u16,
+    pub pitch: f32,
+    /// 0..1.
+    pub vel: f32,
+    /// Length in beats.
+    pub beats: f32,
+    /// Percent chance the note plays, 1..=100.
+    pub chance: u8,
+    pub glide: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Row {
+    pub name: String,
+    /// Tempo while this row plays.
+    pub bpm: f32,
+    pub beats: f64,
+    /// Sorted by `beat`.
+    pub events: Vec<Event>,
+    /// Mixer knobs this row holds or moves.
+    pub moves: Vec<Move>,
+}
+
+/// Which part of a channel strip a row moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveKnob {
+    /// Decibels on top of the channel's own gain.
+    Level,
+    Hicut,
+    Locut,
+    Reverb,
+    Delay,
+    Pan,
+}
+
+/// A knob travelling from one value to another across a row.
+#[derive(Clone, Copy, Debug)]
+pub struct Move {
+    pub chan: u16,
+    pub knob: MoveKnob,
+    pub from: f32,
+    pub to: f32,
+}
+
+/// A channel's mixer settings at one moment.
+#[derive(Clone, Copy)]
+struct Mix {
+    gain: f32,
+    pan: f32,
+    reverb: f32,
+    delay: f32,
+    locut: f32,
+    hicut: f32,
+}
+
+/// A song compiled down to what the engine plays.
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub bpm: f32,
+    pub beats_per_bar: u32,
+    pub channels: Vec<Channel>,
+    pub rows: Vec<Row>,
+    pub fx: FxCfg,
+}
+
+impl Program {
+    pub fn empty() -> Self {
+        Self {
+            bpm: 120.0,
+            beats_per_bar: 4,
+            channels: Vec::new(),
+            rows: Vec::new(),
+            fx: FxCfg::default(),
+        }
+    }
+
+    pub fn total_beats(&self) -> f64 {
+        self.rows.iter().map(|r| r.beats).sum()
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.rows
+            .iter()
+            .map(|r| r.beats * 60.0 / f64::from(r.bpm.max(1.0)))
+            .sum()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayMode {
+    /// Play to the end and start again.
+    Song,
+    /// Repeat one row.
+    Row,
+    /// Play to the end and stop; offline rendering.
+    Once,
+}
+
+/// State the UI reads while audio runs.
+#[derive(Debug)]
+pub struct Shared {
+    pub playing: AtomicBool,
+    pub row: AtomicU32,
+    beat: AtomicU32,
+    chan_peak: [AtomicU32; MAX_CHANNELS],
+    master_peak: [AtomicU32; 2],
+    pub voices: AtomicU32,
+    /// Gain reduction of the limiter, as f32 bits.
+    limiter: AtomicU32,
+    scope: [AtomicU32; SCOPE_LEN],
+    scope_pos: AtomicU32,
+}
+
+pub const SCOPE_LEN: usize = 256;
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            playing: AtomicBool::new(false),
+            row: AtomicU32::new(0),
+            beat: AtomicU32::new(0),
+            chan_peak: std::array::from_fn(|_| AtomicU32::new(0)),
+            master_peak: [AtomicU32::new(0), AtomicU32::new(0)],
+            voices: AtomicU32::new(0),
+            limiter: AtomicU32::new(1.0f32.to_bits()),
+            scope: std::array::from_fn(|_| AtomicU32::new(0)),
+            scope_pos: AtomicU32::new(0),
+        }
+    }
+}
+
+impl Shared {
+    pub fn beat(&self) -> f32 {
+        f32::from_bits(self.beat.load(Ordering::Relaxed))
+    }
+
+    /// Peak of a channel since the last call.
+    pub fn take_chan_peak(&self, chan: usize) -> f32 {
+        self.chan_peak
+            .get(chan)
+            .map_or(0.0, |a| f32::from_bits(a.swap(0, Ordering::Relaxed)))
+    }
+
+    pub fn take_master_peak(&self) -> (f32, f32) {
+        (
+            f32::from_bits(self.master_peak[0].swap(0, Ordering::Relaxed)),
+            f32::from_bits(self.master_peak[1].swap(0, Ordering::Relaxed)),
+        )
+    }
+
+    pub fn limiter_gain(&self) -> f32 {
+        f32::from_bits(self.limiter.load(Ordering::Relaxed))
+    }
+
+    /// The most recent output, oldest first, decimated for a scope.
+    pub fn scope(&self, out: &mut [f32; SCOPE_LEN]) {
+        let pos = self.scope_pos.load(Ordering::Relaxed) as usize;
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = f32::from_bits(self.scope[(pos + i) % SCOPE_LEN].load(Ordering::Relaxed));
+        }
+    }
+}
+
+/// Non-negative floats order the same as their bits, so a peak hold is one
+/// atomic max.
+/// A channel's mixer settings, with whatever the playing row does to them.
+fn moved(ch: &Channel, index: usize, row: Option<&Row>, along: f32) -> Mix {
+    let mut m = Mix {
+        gain: ch.gain,
+        pan: ch.pan,
+        reverb: ch.reverb,
+        delay: ch.delay,
+        locut: ch.locut,
+        hicut: ch.hicut,
+    };
+    let Some(row) = row else {
+        return m;
+    };
+    for mv in row.moves.iter().filter(|mv| usize::from(mv.chan) == index) {
+        let line = mv.from + (mv.to - mv.from) * along;
+        // Frequencies are heard as ratios, so they travel along a curve.
+        let curve = |off: f32| {
+            let (a, b) = (
+                if mv.from > 0.0 { mv.from } else { off },
+                if mv.to > 0.0 { mv.to } else { off },
+            );
+            a * (b / a).powf(along)
+        };
+        match mv.knob {
+            MoveKnob::Level => m.gain = ch.gain * crate::dsp::db_to_gain(line),
+            MoveKnob::Pan => m.pan = line,
+            MoveKnob::Reverb => m.reverb = line,
+            MoveKnob::Delay => m.delay = line,
+            MoveKnob::Hicut => m.hicut = curve(20_000.0),
+            MoveKnob::Locut => m.locut = curve(20.0),
+        }
+    }
+    m
+}
+
+fn store_peak(slot: &AtomicU32, v: f32) {
+    slot.fetch_max(v.abs().min(64.0).to_bits(), Ordering::Relaxed);
+}
+
+#[derive(Debug)]
+struct Voice {
+    core: Core,
+    chan: usize,
+    pitch: f32,
+    /// Samples until the note is released.
+    gate: i64,
+    released: bool,
+    /// 1 while sounding; ramps to 0 when the voice is being cut.
+    fade: f32,
+    cutting: bool,
+    age: u64,
+    string: Vec<f32>,
+}
+
+impl Voice {
+    fn active(&self) -> bool {
+        !matches!(self.core, Core::Idle)
+    }
+}
+
+#[derive(Debug)]
+struct Strip {
+    l: [f32; BLOCK],
+    r: [f32; BLOCK],
+    locut: [Svf; 2],
+    hicut: [Svf; 2],
+    chorus: Chorus,
+    crusher: Crusher,
+    last_pitch: f32,
+    gain: f32,
+}
+
+impl Strip {
+    fn new(sr: f32) -> Self {
+        Self {
+            l: [0.0; BLOCK],
+            r: [0.0; BLOCK],
+            locut: [Svf::default(); 2],
+            hicut: [Svf::default(); 2],
+            chorus: Chorus::new(sr),
+            crusher: Crusher::default(),
+            last_pitch: 60.0,
+            gain: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Pending {
+    samples: i64,
+    event: Event,
+}
+
+/// Per-channel and master measurements, kept only when asked for.
+#[derive(Debug)]
+pub struct Taps {
+    pub channels: Vec<BandMeter>,
+    /// The mix before the master chain.
+    pub premaster: BandMeter,
+    pub master: BandMeter,
+}
+
+#[derive(Debug)]
+pub struct Engine {
+    sr: f32,
+    program: Arc<Program>,
+    voices: Vec<Voice>,
+    strips: Vec<Strip>,
+    reverb: Reverb,
+    delay: PingPong,
+    glue: Glue,
+    limiter: Limiter,
+    rng: Rng,
+    age: u64,
+    duck: f32,
+    duck_coef: f32,
+    mutes: u64,
+
+    playing: bool,
+    mode: PlayMode,
+    row: usize,
+    beat: f64,
+    next: usize,
+    pending: Vec<Pending>,
+    finished: bool,
+
+    preview: Option<Box<Channel>>,
+    shared: Arc<Shared>,
+    scope_count: u32,
+    taps: Option<Box<Taps>>,
+}
+
+impl Engine {
+    pub fn new(sr: f32, shared: Arc<Shared>) -> Self {
+        let mut e = Self {
+            sr,
+            program: Arc::new(Program::empty()),
+            voices: (0..VOICES)
+                .map(|_| Voice {
+                    core: Core::Idle,
+                    chan: 0,
+                    pitch: 60.0,
+                    gate: 0,
+                    released: false,
+                    fade: 1.0,
+                    cutting: false,
+                    age: 0,
+                    string: vec![0.0; STRING_LEN],
+                })
+                .collect(),
+            strips: (0..=MAX_CHANNELS).map(|_| Strip::new(sr)).collect(),
+            reverb: Reverb::new(sr),
+            delay: PingPong::new(sr),
+            glue: Glue::new(sr),
+            limiter: Limiter::new(sr),
+            rng: Rng::new(0x00D0_1A11),
+            age: 0,
+            duck: 0.0,
+            duck_coef: decay_coef(0.11, sr),
+            mutes: 0,
+            playing: false,
+            mode: PlayMode::Song,
+            row: 0,
+            beat: 0.0,
+            next: 0,
+            pending: Vec::with_capacity(PENDING),
+            finished: false,
+            preview: None,
+            shared,
+            scope_count: 0,
+            taps: None,
+        };
+        e.apply_fx();
+        e
+    }
+
+    pub fn sample_rate(&self) -> f32 {
+        self.sr
+    }
+
+    /// Measure every channel and the master from now on. Allocates; call
+    /// before audio starts.
+    pub fn enable_taps(&mut self) {
+        self.taps = Some(Box::new(Taps {
+            channels: (0..MAX_CHANNELS).map(|_| BandMeter::new(self.sr)).collect(),
+            premaster: BandMeter::new(self.sr),
+            master: BandMeter::new(self.sr),
+        }));
+    }
+
+    pub fn taps(&self) -> Option<&Taps> {
+        self.taps.as_deref()
+    }
+
+    /// Worst gain reduction so far: (glue compressor, limiter), linear.
+    pub fn gain_reduction(&self) -> (f32, f32) {
+        (self.glue.min_gain, self.limiter.min_gain)
+    }
+
+    /// Fraction of samples on which the limiter was working.
+    pub fn limiter_activity(&self, samples: u64) -> f32 {
+        if samples == 0 {
+            0.0
+        } else {
+            self.limiter.active as f32 / samples as f32
+        }
+    }
+
+    fn apply_fx(&mut self) {
+        let fx = self.program.fx;
+        self.reverb
+            .configure(fx.reverb_size, fx.reverb_decay, fx.reverb_damp);
+        let seconds = fx.delay_beats * 60.0 / self.program.bpm.max(20.0);
+        self.delay.configure(seconds, fx.delay_feedback, self.sr);
+    }
+
+    /// Swap in a new program, keeping the transport where it is. Returns the
+    /// old one so the caller can drop it off the audio thread.
+    pub fn load(&mut self, program: Arc<Program>) -> Arc<Program> {
+        let old = std::mem::replace(&mut self.program, program);
+        let channels = &self.program.channels;
+        for v in &mut self.voices {
+            let Some(ch) = channels.get(v.chan) else {
+                if v.chan != MAX_CHANNELS {
+                    v.core = Core::Idle;
+                }
+                continue;
+            };
+            if v.active() && !v.core.matches(&ch.patch) {
+                v.core = Core::Idle;
+            }
+        }
+        self.pending.clear();
+        self.apply_fx();
+        if self.row >= self.program.rows.len() {
+            self.row = 0;
+            self.beat = 0.0;
+        }
+        self.seek_events();
+        if self.program.rows.is_empty() {
+            self.playing = false;
+        }
+        old
+    }
+
+    fn seek_events(&mut self) {
+        self.next = self
+            .program
+            .rows
+            .get(self.row)
+            .map_or(0, |r| r.events.partition_point(|e| e.beat < self.beat));
+    }
+
+    pub fn play(&mut self, row: usize, mode: PlayMode) {
+        if self.program.rows.is_empty() {
+            return;
+        }
+        self.row = row.min(self.program.rows.len() - 1);
+        self.beat = 0.0;
+        self.next = 0;
+        self.mode = mode;
+        self.playing = true;
+        self.finished = false;
+        self.pending.clear();
+    }
+
+    pub fn set_mode(&mut self, mode: PlayMode) {
+        self.mode = mode;
+    }
+
+    /// Stop the transport and let sounding notes ring out. A second stop
+    /// cuts them.
+    pub fn stop(&mut self) {
+        let was_playing = self.playing;
+        self.playing = false;
+        self.pending.clear();
+        for v in &mut self.voices {
+            if !v.active() {
+                continue;
+            }
+            if was_playing {
+                v.gate = 0;
+            } else {
+                v.cutting = true;
+            }
+        }
+    }
+
+    pub fn set_mutes(&mut self, mask: u64) {
+        self.mutes = mask;
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
+    /// True once a [`PlayMode::Once`] run has reached the end of the song.
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
+
+    pub fn position(&self) -> (usize, f64) {
+        (self.row, self.beat)
+    }
+
+    pub fn active_voices(&self) -> usize {
+        self.voices.iter().filter(|v| v.active()).count()
+    }
+
+    /// Play one note on a channel of the loaded program, outside the song.
+    pub fn note(&mut self, chan: usize, pitch: f32, vel: f32, seconds: f32) {
+        if chan < self.program.channels.len() {
+            let samples = (seconds * self.sr) as i64;
+            self.start_voice(chan, pitch, vel, samples, false);
+        }
+    }
+
+    /// Install a sound that is not part of the song, for auditioning. Returns
+    /// the previous one to be dropped off the audio thread.
+    pub fn set_preview(&mut self, channel: Option<Box<Channel>>) -> Option<Box<Channel>> {
+        for v in &mut self.voices {
+            if v.chan == MAX_CHANNELS {
+                v.core = Core::Idle;
+            }
+        }
+        std::mem::replace(&mut self.preview, channel)
+    }
+
+    pub fn preview_note(&mut self, pitch: f32, vel: f32, seconds: f32) {
+        if self.preview.is_some() {
+            let samples = (seconds * self.sr) as i64;
+            self.start_voice(MAX_CHANNELS, pitch, vel, samples, false);
+        }
+    }
+
+    fn channel(&self, chan: usize) -> Option<&Channel> {
+        if chan == MAX_CHANNELS {
+            self.preview.as_deref()
+        } else {
+            self.program.channels.get(chan)
+        }
+    }
+
+    fn start_voice(&mut self, chan: usize, pitch: f32, vel: f32, gate: i64, glide: bool) {
+        if chan < 64 && self.mutes & (1 << chan) != 0 {
+            return;
+        }
+        let Some(ch) = self.channel(chan) else {
+            return;
+        };
+        let (mono, choke, role, tune, human_vel) =
+            (ch.mono, ch.choke, ch.role, ch.tune, ch.human_vel);
+        let vel = (vel * (1.0 + self.rng.bipolar() * human_vel)).clamp(0.02, 1.0);
+        let pitch = pitch + tune;
+        let last = self.strips[chan].last_pitch;
+        self.strips[chan].last_pitch = pitch;
+
+        if role == Role::Kick {
+            self.duck = 1.0;
+        }
+        if choke > 0 {
+            for i in 0..self.voices.len() {
+                let other = self.voices[i].chan;
+                if !self.voices[i].active() || other == chan {
+                    continue;
+                }
+                if self.channel(other).is_some_and(|c| c.choke == choke) {
+                    self.voices[i].cutting = true;
+                }
+            }
+        }
+
+        let mut same_channel = 0;
+        for v in &mut self.voices {
+            if !v.active() || v.chan != chan || v.cutting {
+                continue;
+            }
+            if mono {
+                if glide && !v.released && v.core.slide_to(pitch, vel) {
+                    v.pitch = pitch;
+                    v.gate = gate.max(1);
+                    return;
+                }
+                v.cutting = true;
+            } else if (v.pitch - pitch).abs() < 0.01 {
+                // The same note again: the old one would only phase against it.
+                v.cutting = true;
+            } else {
+                same_channel += 1;
+            }
+        }
+        if same_channel >= VOICES_PER_CHANNEL {
+            if let Some(i) = self.oldest_on(chan) {
+                self.voices[i].cutting = true;
+            }
+        }
+
+        let slot = self.free_slot();
+        let patch = if chan == MAX_CHANNELS {
+            self.preview.as_deref().map(|c| &c.patch)
+        } else {
+            self.program.channels.get(chan).map(|c| &c.patch)
+        };
+        let Some(patch) = patch else {
+            return;
+        };
+        let strike = Strike {
+            pitch,
+            vel,
+            glide_from: (glide && mono).then_some(last),
+        };
+        let voice = &mut self.voices[slot];
+        voice.core = Core::start(patch, strike, self.sr, &mut self.rng, &mut voice.string);
+        voice.chan = chan;
+        voice.pitch = pitch;
+        voice.gate = gate.max(1);
+        voice.released = false;
+        voice.fade = 1.0;
+        voice.cutting = false;
+        self.age += 1;
+        voice.age = self.age;
+    }
+
+    fn oldest_on(&self, chan: usize) -> Option<usize> {
+        self.voices
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.active() && v.chan == chan && !v.cutting)
+            .min_by_key(|(_, v)| v.age)
+            .map(|(i, _)| i)
+    }
+
+    fn free_slot(&self) -> usize {
+        if let Some(i) = self.voices.iter().position(|v| !v.active()) {
+            return i;
+        }
+        // Steal: something already fading, else released, else the oldest.
+        let rank = |v: &Voice| (u8::from(!v.cutting), u8::from(!v.released), v.age);
+        self.voices
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, v)| rank(v))
+            .map_or(0, |(i, _)| i)
+    }
+
+    fn fire(&mut self, e: Event) {
+        if e.chance < 100 && self.rng.unit() * 100.0 >= f32::from(e.chance) {
+            return;
+        }
+        let chan = e.chan as usize;
+        let human = self.program.channels.get(chan).map_or(0.0, |c| c.human_ms);
+        if human > 0.0 && self.pending.len() < PENDING {
+            let late = (self.rng.unit() * human * 0.001 * self.sr) as i64;
+            if late > 0 {
+                self.pending.push(Pending {
+                    samples: late,
+                    event: e,
+                });
+                return;
+            }
+        }
+        self.start_event(e);
+    }
+
+    /// Beats per minute right now: the playing row's, else the song's.
+    fn tempo(&self) -> f32 {
+        self.program
+            .rows
+            .get(self.row)
+            .map_or(self.program.bpm, |r| r.bpm)
+            .max(1.0)
+    }
+
+    fn start_event(&mut self, e: Event) {
+        let spb = f64::from(self.sr) * 60.0 / f64::from(self.tempo());
+        let gate = (f64::from(e.beats) * spb) as i64;
+        self.start_voice(e.chan as usize, e.pitch, e.vel, gate, e.glide);
+    }
+
+    /// Fill an interleaved buffer of `channels`-wide frames.
+    pub fn process(&mut self, out: &mut [f32], channels: usize) {
+        let channels = channels.max(1);
+        let frames = out.len() / channels;
+        let mut done = 0;
+        while done < frames {
+            let mut n = (frames - done).min(BLOCK);
+            if self.playing {
+                n = self.advance(n);
+            }
+            let chunk = &mut out[done * channels..(done + n) * channels];
+            self.render(chunk, channels, n);
+            done += n;
+        }
+        self.shared.playing.store(self.playing, Ordering::Relaxed);
+        self.shared.row.store(self.row as u32, Ordering::Relaxed);
+        self.shared
+            .beat
+            .store((self.beat as f32).to_bits(), Ordering::Relaxed);
+        self.shared
+            .voices
+            .store(self.active_voices() as u32, Ordering::Relaxed);
+        self.shared
+            .limiter
+            .store(self.limiter.gain().to_bits(), Ordering::Relaxed);
+    }
+
+    /// Fire every event that is due, then say how many samples may be
+    /// rendered before the next one. Moves the transport by that many.
+    fn advance(&mut self, max: usize) -> usize {
+        let spb = f64::from(self.sr) * 60.0 / f64::from(self.tempo());
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            let program = Arc::clone(&self.program);
+            let Some(row) = program.rows.get(self.row) else {
+                self.playing = false;
+                return max;
+            };
+            if row.beats <= 0.0 || guard > 10_000 {
+                self.playing = false;
+                return max;
+            }
+            // Events due now.
+            while let Some(e) = row.events.get(self.next) {
+                if e.beat > self.beat + 1e-9 {
+                    break;
+                }
+                self.next += 1;
+                self.fire(*e);
+            }
+            let until_event = row
+                .events
+                .get(self.next)
+                .map_or(f64::MAX, |e| (e.beat - self.beat) * spb);
+            let until_end = (row.beats - self.beat) * spb;
+            if until_end < 0.5 {
+                // End of the row.
+                self.beat = 0.0;
+                self.next = 0;
+                match self.mode {
+                    PlayMode::Row => {}
+                    PlayMode::Song => self.row = (self.row + 1) % program.rows.len(),
+                    PlayMode::Once => {
+                        if self.row + 1 >= program.rows.len() {
+                            self.playing = false;
+                            self.finished = true;
+                            return max;
+                        }
+                        self.row += 1;
+                    }
+                }
+                continue;
+            }
+            let n = (until_event.min(until_end).ceil().max(1.0) as usize).min(max);
+            self.beat += n as f64 / spb;
+            return n;
+        }
+    }
+
+    fn render(&mut self, out: &mut [f32], channels: usize, n: usize) {
+        let nch = self.program.channels.len().min(MAX_CHANNELS);
+
+        // Humanised notes whose time has come.
+        let mut i = 0;
+        while i < self.pending.len() {
+            self.pending[i].samples -= n as i64;
+            if self.pending[i].samples <= 0 {
+                let e = self.pending.swap_remove(i).event;
+                self.start_event(e);
+            } else {
+                i += 1;
+            }
+        }
+
+        for s in &mut self.strips {
+            s.l[..n].fill(0.0);
+            s.r[..n].fill(0.0);
+        }
+
+        let fade_step = 1.0 / (0.004 * self.sr);
+        let mut tmp_l = [0.0f32; BLOCK];
+        let mut tmp_r = [0.0f32; BLOCK];
+        let program = &self.program;
+        let preview = self.preview.as_deref();
+        for v in &mut self.voices {
+            if !v.active() {
+                continue;
+            }
+            let ch = if v.chan == MAX_CHANNELS {
+                preview
+            } else {
+                program.channels.get(v.chan)
+            };
+            let Some(ch) = ch else {
+                v.core = Core::Idle;
+                continue;
+            };
+            if !v.released {
+                v.gate -= n as i64;
+                if v.gate <= 0 {
+                    v.released = true;
+                    v.core.release();
+                }
+            }
+            let strip = &mut self.strips[v.chan];
+            let alive = if v.cutting {
+                tmp_l[..n].fill(0.0);
+                tmp_r[..n].fill(0.0);
+                let alive = v.core.render(
+                    &ch.patch,
+                    self.sr,
+                    &mut self.rng,
+                    &mut v.string,
+                    &mut tmp_l[..n],
+                    &mut tmp_r[..n],
+                );
+                for k in 0..n {
+                    v.fade = (v.fade - fade_step).max(0.0);
+                    strip.l[k] += tmp_l[k] * v.fade;
+                    strip.r[k] += tmp_r[k] * v.fade;
+                }
+                alive && v.fade > 0.0
+            } else {
+                v.core.render(
+                    &ch.patch,
+                    self.sr,
+                    &mut self.rng,
+                    &mut v.string,
+                    &mut strip.l[..n],
+                    &mut strip.r[..n],
+                )
+            };
+            if !alive {
+                v.core = Core::Idle;
+            }
+        }
+
+        let mut mix_l = [0.0f32; BLOCK];
+        let mut mix_r = [0.0f32; BLOCK];
+        let mut rev_l = [0.0f32; BLOCK];
+        let mut rev_r = [0.0f32; BLOCK];
+        let mut del_l = [0.0f32; BLOCK];
+        let mut del_r = [0.0f32; BLOCK];
+        let duck_start = self.duck;
+        // Where the transport is in its row, for knobs that move across it.
+        let playing_row = if self.playing {
+            program.rows.get(self.row)
+        } else {
+            None
+        };
+        let along = playing_row.map_or(0.0, |r| {
+            (self.beat / r.beats.max(1e-9)).clamp(0.0, 1.0) as f32
+        });
+
+        for c in 0..=nch {
+            let (ch, index) = if c == nch {
+                (preview, MAX_CHANNELS)
+            } else {
+                (program.channels.get(c), c)
+            };
+            let Some(ch) = ch else {
+                continue;
+            };
+            let ch_mix = if playing_row.is_some() && index < MAX_CHANNELS {
+                moved(ch, index, playing_row, along)
+            } else {
+                moved(ch, index, None, 0.0)
+            };
+            let strip = &mut self.strips[index];
+            if ch_mix.locut > 0.0 {
+                for f in &mut strip.locut {
+                    f.set(ch_mix.locut, 0.707, self.sr);
+                }
+            }
+            if ch_mix.hicut > 0.0 {
+                for f in &mut strip.hicut {
+                    f.set(ch_mix.hicut, 0.707, self.sr);
+                }
+            }
+            let pan = ch_mix.pan.clamp(-1.0, 1.0);
+            let (pl, pr) = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0));
+            let mut duck = duck_start;
+            let mut peak = 0.0f32;
+            let target = ch_mix.gain;
+            let gain_step = (target - strip.gain) / n as f32;
+            for k in 0..n {
+                let (mut l, mut r) = (strip.l[k], strip.r[k]);
+                if ch_mix.locut > 0.0 {
+                    l = strip.locut[0].highpass(l);
+                    r = strip.locut[1].highpass(r);
+                }
+                if ch_mix.hicut > 0.0 {
+                    l = strip.hicut[0].lowpass(l);
+                    r = strip.hicut[1].lowpass(r);
+                }
+                if ch.crush > 0.0 {
+                    (l, r) = strip.crusher.process(l, r, ch.crush);
+                }
+                if ch.chorus > 0.0 {
+                    (l, r) = strip.chorus.process(l, r, ch.chorus);
+                }
+                strip.gain += gain_step;
+                let g = strip.gain * (1.0 - ch.duck * duck);
+                duck *= self.duck_coef;
+                l *= g * pl;
+                r *= g * pr;
+                peak = peak.max(l.abs()).max(r.abs());
+                mix_l[k] += l;
+                mix_r[k] += r;
+                rev_l[k] += l * ch_mix.reverb;
+                rev_r[k] += r * ch_mix.reverb;
+                del_l[k] += l * ch_mix.delay;
+                del_r[k] += r * ch_mix.delay;
+                if let Some(t) = self.taps.as_mut() {
+                    if let Some(m) = t.channels.get_mut(index) {
+                        m.push(l, r);
+                    }
+                }
+            }
+            strip.gain = target;
+            if index < MAX_CHANNELS {
+                store_peak(&self.shared.chan_peak[index], peak);
+            }
+        }
+        self.duck *= self.duck_coef.powi(n as i32);
+
+        let master = program.fx.master;
+        let (mut peak_l, mut peak_r) = (0.0f32, 0.0f32);
+        for k in 0..n {
+            let (wl, wr) = self.reverb.process(rev_l[k], rev_r[k]);
+            let (dl, dr) = self.delay.process(del_l[k], del_r[k]);
+            let l = (mix_l[k] + wl + dl) * master;
+            let r = (mix_r[k] + wr + dr) * master;
+            if let Some(t) = self.taps.as_mut() {
+                t.premaster.push(l, r);
+            }
+            let (l, r) = self.glue.process(l, r);
+            let (l, r) = self.limiter.process(l, r);
+            if let Some(t) = self.taps.as_mut() {
+                t.master.push(l, r);
+            }
+            peak_l = peak_l.max(l.abs());
+            peak_r = peak_r.max(r.abs());
+            let frame = &mut out[k * channels..(k + 1) * channels];
+            match frame {
+                [m] => *m = (l + r) * 0.5,
+                [a, b, rest @ ..] => {
+                    *a = l;
+                    *b = r;
+                    rest.fill(0.0);
+                }
+                [] => {}
+            }
+            self.scope_count += 1;
+            if self.scope_count >= 6 {
+                self.scope_count = 0;
+                let pos = self.shared.scope_pos.load(Ordering::Relaxed) as usize % SCOPE_LEN;
+                self.shared.scope[pos].store(((l + r) * 0.5).to_bits(), Ordering::Relaxed);
+                self.shared
+                    .scope_pos
+                    .store(((pos + 1) % SCOPE_LEN) as u32, Ordering::Relaxed);
+            }
+        }
+        store_peak(&self.shared.master_peak[0], peak_l);
+        store_peak(&self.shared.master_peak[1], peak_r);
+    }
+}

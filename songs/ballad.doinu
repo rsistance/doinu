@@ -1,0 +1,108 @@
+# Slow ballad: piano chords and arpeggios, string pad, brushed drums and a
+# singing lead. Change `key` first (all parts are degrees and chord tones),
+# then try another `lead.*` sound; the hook is `pattern tune_chorus`.
+title Paper Lanterns
+bpm 72
+key D major
+reverb size=0.7 decay=0.6 damp=0.45
+delay time=1/4 feedback=0.25
+
+inst kick    kick.soft
+inst snare   snare.brush
+inst hat     hat.pedal    level=-2
+inst ride    ride         level=-4 pan=0.3
+inst crash   crash        level=-3
+inst rise    fx.riser     level=-4
+inst bass    bass.upright
+inst piano   keys.piano   reverb=0.3 level=3
+inst arp     keys.piano   reverb=0.3 pan=0.2 level=1
+inst strings pad.strings
+inst violin  pad.strings  oct=5 pan=-0.3
+inst lead    lead.flute   level=-2 vibrato=0.25 glide=0.04 reverb=0.4 delay=0.15
+
+prog verse   Iadd9 | vi7 | IVmaj7 | V
+prog chorus  vi7 | IVmaj7 | I | V | vi7 | IVmaj7 | V7sus4 | V7
+prog bridge  ii7 | iii7 | IVmaj7 | V7sus4
+prog out     IVmaj7 | V7sus4 | Iadd9 | Iadd9
+
+# ---- drums: brushes, nothing louder than the piano ----
+pattern beat_soft
+  kick   x... .... x... ....
+  hat    ..x. ..x. ..x. ..x x?
+
+pattern beat
+  kick   x... ...o x... .... | x... ...o x.x. .... | x... ...o x... .... | x... ...o x... ..o.
+  snare  ..o. x..o ..o. x... | ..o. x..o ..o. x.o. | ..o. x..o ..o. x... | ..o. x..o ..o x?  x.oo
+  hat    x.o. x.o. x.o. x.o.
+
+pattern beat_big
+  crash  x... .... .... .... | .... .... .... .... | % | % | % | % | % | %
+  kick   x... ...o x... .... | x... ...o x.x. .... | x... ...o x... .... | x... ...o x... ..o.
+  snare  ..o. X..o ..o. X... | ..o. X..o ..o. X.o. | ..o. X..o ..o. X... | ..o. X..o ..o.  x o x*2 x*2
+  ride   x.o. x.o. x.o. x.ox | x.o. x.o. x.o. x.o.
+
+pattern swell
+  rise   . . . . | . . . . | 1 _ _ _ | _ _ _ _
+  ride   .... .... .... .... | % | o... o... o... o... | o.o. o.o. x.x. xxxx
+
+# ---- bass ----
+pattern bass_verse
+  bass   @1 _ _ _  _ _ _ .  @1 _ _ _  _ . @3 _
+
+pattern bass_chorus
+  bass   @1 _ _ _  _ _ @1 .  @3 _ _ _  @1' _ @3 _ | @1 _ _ _  _ _ @1 .  @3 _ _ _  @2 _ @1 _
+
+pattern bass_long
+  bass   @1 _ _ _
+
+# ---- piano ----
+pattern piano_chords
+  piano  @ _ _ _  _ _ _ _  @ _ _ _  _ _ @ _      | @ _ _ _  _ _ _ _  @ _ _ _  _ _ _ _
+
+pattern piano_whole
+  piano  @ _ _ _  _ _ _ _  _ _ _ _  _ _ _ _
+
+pattern arp_low
+  arp    @1 @3 @1' @2'  @3' @2' @1' @3   oct=3
+
+pattern arp_wide
+  arp    @1 @3 @1' @2'  @3' @2' @1' @3  | @1 @3 @2' @3'  @1'' @3' @2' @1'   oct=3
+
+# ---- strings ----
+pattern strings_hold
+  strings  @ _ _ _
+
+# A quiet descant above the tune for the last chorus.
+pattern descant
+  violin   5 _ _ _ | 6 _ _ _ | 5 _ _ _ | 5 _ 4 _ | 5 _ _ _ | 6 _ _ _ | 5 _ _ _ | 4 _ _ _
+
+# ---- tunes (eighth-note steps) ----
+# Verse: step up, fall back home; the same shape answered on the IV.
+pattern tune_verse
+  lead   3 _ 5 _  3 2 1 _    | 1 _ _ _  _ . 6, 1  | 4 _ 6 _  4 3 2 _    | 2 _ _ _  _ . . .
+  lead   3 _ 5 _  1' 7 5 _   | 6 _ _ _  _ . 5 6   | 1' _ 6 _  4 3 2 _   | 2 _ _ _  _ . 3 5
+
+pattern tune_verse2
+  lead   3 _ 5 _  3 2 1 _    | 1 _ _ _  _ . 6, 1  | 4 _ 6 _  4 3 2 _    | 2 _ _ _  _ . 5 7
+  lead   1' _ 2' _  1' 7 5 _ | 6 _ _ _  _ . 1' 2' | 3' _ 1' _  6 5 4 _  | 5 _ _ _  _ . 5 7
+
+# Chorus: held high tonic, a turn and a leap; peaks on 4' the second time.
+pattern tune_chorus
+  lead   1' _ _ 7  1' _ 3' _ | 2' _ 1' _  6 _ _ . | 5 _ _ 3  5 _ 1' _   | 2' _ 1' _  7 _ . 7
+  lead   1' _ _ 7  1' _ 3' _ | 4' _ 3' _  1' _ _ 6 | 1' _ _ _  2' _ 1' _ | 7 _ _ _  _ _ . .
+
+pattern tune_bridge
+  lead   4 _ _ _  6 _ _ _    | 5 _ _ _  7 _ _ _   | 6 _ _ _  1' _ _ _   | 2' _ _ _  _ _ . .
+
+pattern tune_out
+  lead   6 _ 5 _  4 _ 3 _    | 2 _ _ _  4 _ 2 _   | 1 _ _ _  _ _ _ _    | _ _ _ _  . . . .
+
+song
+  intro:   arp_low prog=verse
+  verse:   piano_chords bass_verse tune_verse prog=verse
+  chorus:  beat_soft piano_whole arp_low strings_hold bass_verse tune_chorus prog=chorus
+  verse2:  beat arp_wide strings_hold bass_verse tune_verse2 prog=verse
+  chorus2: beat_big piano_whole arp_wide strings_hold bass_chorus tune_chorus prog=chorus -crash
+  bridge:  piano_chords strings_hold bass_long tune_bridge swell prog=bridge
+  final:   beat_big piano_chords arp_wide strings_hold descant bass_chorus tune_chorus prog=chorus
+  outro:   arp_low strings_hold bass_long tune_out prog=out

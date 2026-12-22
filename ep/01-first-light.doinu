@@ -1,0 +1,97 @@
+# Itsasargi, track 1. Beatless for the first 32 bars of 96, then a soft heartbeat arrives.
+title Kindling the Lamp
+bpm 84
+key D major
+reverb size=0.9 decay=0.85 damp=0.4
+delay time=3/8 feedback=0.45
+
+inst drone  pad.drone    level=-3
+inst wind   fx.wind      level=-4
+inst pad    pad.warm     attack=1.8 release=3.5
+inst halo   pad.shimmer  attack=2.5 release=4 pan=0.3 level=-2
+inst bell   bell.glass   decay=1.4 reverb=0.6 delay=0.4 pan=-0.2
+inst harp   pluck.harp   reverb=0.5 delay=0.3 pan=0.4
+inst bass   bass.sub     attack=0.4 release=1.2
+inst kick   kick.soft    level=-2
+inst hat    hat.pedal    level=-6 pan=-0.3 human=0.5 reverb=0.25
+inst brush  snare.brush  level=-5 pan=0.15 human=0.5 reverb=0.3
+
+prog dawn   Dmaj7 | Dmaj7 | Gmaj7 | Gmaj7
+prog light  Dmaj7 | Dmaj7 | Gmaj7 | Gmaj7 | Bm7 | Bm7 | Gmaj7 | Asus4
+prog lift   Em7 | Em7 | Bm7 | Bm7 | Gmaj7 | Gmaj7 | Asus4 | A
+
+# --- beds --------------------------------------------------------------------
+pattern ground
+  drone  1 _ _ _ | _ _ _ _ | _ _ _ _ | _ _ _ _
+
+pattern breath
+  wind   1 _ _ _ | _ _ _ _ | _ _ _ _ | _ _ . .
+
+pattern wash
+  pad    @ _ _ _ | _ _ _ _
+
+pattern wash1
+  pad    @ _ _ _
+
+pattern glow
+  halo   . . @3 _ | _ _ _ . | . . @1' _ | _ _ _ .
+
+pattern floor
+  bass   @1 _ _ _ | _ _ _ .
+
+pattern walk
+  bass   @1 _ _ _  _ _ @3 _ | @1 _ _ _  _ _ . .
+
+# --- the motif -----------------------------------------------------------------
+pattern bells_few
+  bell   3 . 5 . 1' _ _ .  | 7 _ _ . . . . .   | . . . . . . . .  | . . . . . . . .
+  bell   3 . 6 . 3' _ _ .  | . . . . . . . .   | . . . . . . . .  | 2' _ _ _ . . . .
+
+pattern bells
+  bell   3 . 5 . 1' _ _ .  | 7 _ _ . . . . .   | 3 . 6 . 1' _ 2' . | 6 _ _ . . . . .
+  bell   3 . 6 . 3' _ _ .  | 1' _ _ . 5 _ . .  | 6 . 1' . 3' _ _ . | 2' _ _ _ . . . .
+
+pattern bells_var
+  bell   3 . 5 . 1' _ 2' . | 3' _ _ . 7 _ . .  | 3 . 6 . 1' _ 2' . | 3' _ 2' . 6 _ . .
+  bell   3 . 6 . 3' _ 2' . | 1' _ _ . 3' _ . . | 6 . 1' . 3' _ 2' _ | 5 _ 2' _ _ _ . .
+
+pattern bells_lift
+  bell   2 . 4 . 6 _ _ .   | 1' _ _ . . . . .  | 3 . 6 . 1' _ _ .  | 3' _ _ . . . . .
+  bell   6 . 1' . 3' _ _ . | 1' _ 6 _ _ . . .  | 5 . 2' . 1' _ _ . | 7 _ 2' _ _ _ . .
+
+pattern bells_last
+  bell   3 . 5 . 1' _ _ .  | 7 _ _ . . . . .   | 3 . 6 . 1' _ _ .  | . . . . . . . .
+
+# --- harp ----------------------------------------------------------------------
+pattern strings
+  harp   . . @1 . @3 . @2' . | @4 _ . . . . . .
+
+pattern arps
+  harp   @1 . @3 . @2' . @3 . | @4 . @3 . @2' _ . .
+
+# --- restrained drums ------------------------------------------------------------
+pattern heart
+  kick   x..o .... x..o ....
+
+pattern heart2
+  kick   x..o .... x..o ..o.
+
+pattern brushes
+  hat    ..x. ..o. ..x. ..o.
+  brush  .... o... .... o...
+
+pattern brushes2
+  hat    ..x. ..xo ..x. o.xo
+  brush  .... x... .... x..o
+
+song
+  dark:    ground breath wash prog=dawn x2 pad.hicut=250>1200 pad.level=-12>-3
+  first:   ground breath wash bells_few prog=light pad.hicut=1200>3000 bell.level=-6>0
+  swell:   wash glow floor bells prog=light pad.hicut=3000>7000 bass.level=-14>-2 halo.level=-10>0
+  turn:    wash1 glow floor bells_lift strings prog=lift harp.level=-8>0 pad.hicut=7000>4000
+  pulse:   heart wash glow floor bells_few strings prog=light kick.level=-14>0 pad.hicut=4000>6000
+  drift:   heart brushes wash glow walk bells strings prog=light x2 hat.level=-12>0 brush.level=-12>0 pad.hicut=6000>8000
+  hush:    breath wash1 glow floor bells_lift strings prog=lift pad.hicut=6000>1500 halo.level=0>-6 wind.level=-10>0
+  beacon:  heart2 brushes2 wash glow walk bells_var arps prog=light x2 pad.hicut=1500>9000 halo.level=-6>1
+  ebb:     heart wash glow floor bells_few strings prog=light kick.level=0>-18 pad.hicut=9000>2500 harp.level=0>-8
+  dusk:    ground breath wash bells_last prog=dawn x2 pad.level=0>-14 pad.hicut=2500>500 bell.reverb=0.6>0.95

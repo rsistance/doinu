@@ -1,0 +1,77 @@
+# Synthwave: eighth-note saw bass, big snare on 2 and 4, wide string pads,
+# a 16th arpeggio and a singing saw lead. Change `key` first, then the two
+# `prog` lines, then rewrite the `theme` melody (it is in scale degrees).
+title Neon Overpass
+bpm 100
+key D minor
+reverb size=0.75 decay=0.7 damp=0.35
+delay time=3/16 feedback=0.4
+master gain=-2
+
+inst kick   kick.punch
+inst snare  snare.fat   reverb=0.35 level=-2
+inst hat    hat.closed
+inst ohat   hat.open
+inst tomh   tom.high    pan=-0.4 reverb=0.3
+inst tomm   tom.mid     reverb=0.3
+inst toml   tom.low     pan=0.4 reverb=0.3
+inst crash  crash
+inst bass   bass.drive
+inst pad    pad.strings
+inst arp    pluck.synth pan=0.3
+inst lead   lead.saw    delay=0.3 reverb=0.3 level=4
+inst bell   keys.dx     pan=-0.25 delay=0.25 level=4
+inst rise   fx.riser level=6
+
+prog verse   i | i | VI | VII
+prog chorus  i | VI | III | VII
+
+pattern drums
+  kick   x... .... x.x. ....  | x... .... x.x. ... x?40
+  snare  .... X... .... X...
+  hat    x.x. x.x. x.x. x.x.  | x.x. x.x. x.x. x.o o?
+  ohat   .... .... .... ..x.  | .... | .... | ....
+
+pattern pulse
+  kick   x... .... x... ....
+  hat    ..x. ..x. ..x. ..x.
+
+pattern bassline
+  bass   @1! @1 @1 @1  @1! @1 @1 @1'  | @1! @1 @1 @1  @1! @1 @1' @1
+  bass   @1! @1 @1 @1  @1! @1 @1 @1'  | @1! @1 @1 @1  @1! @1 @3 @1'   gate=0.8
+
+pattern pads
+  pad    @ _ _ _
+
+pattern arps
+  arp    @1 @2 @3 @1'  @3 @2 @3 @1'  @1 @2 @3 @1'  @3 @1' @2' @1'
+
+pattern theme
+  lead   5 _ _ _  _ _ 4 _  3 _ _ _  1 _ _ _   | 3 _ _ _  _ _ 1 _  3 _ 4 _  3 _ _ .
+  lead   5 _ _ _  _ _ 7 _  1' _ _ _  5 _ _ _  | 4 _ _ _  _ _ 2 _  _ _ _ _  . . . .
+  lead   1' _ _ _  _ _ 7 _  5 _ _ _  3 _ 5 _  | 6 _ _ _  _ _ 5 _  3 _ _ _  1 _ _ .
+  lead   3 _ 5 _  7 _ _ _  1' _ 7 _  5 _ _ _  | 2' _ _ _  _ _ 7 _  2' _ _ _  _ _ . .
+
+pattern answer
+  bell   . . . .  . . . .  . . . .  . . @3' .  | . . . .  . . . .  . . . .  @1' . @2' .
+
+pattern echo
+  bell   @3' . . .  @1' . . .  @2' . . @3'  _ _ . .
+
+pattern lift
+  rise   .... | % | % | % | % | % | % | 1 _ _ _
+  tomh   .... | % | % | % | % | % | % | .... .... xx.. ....
+  tomm   .... | % | % | % | % | % | % | .... .... ..xx ....
+  toml   .... | % | % | % | % | % | % | .... .... .... xx x*2 X
+
+pattern hit
+  crash  x... .... .... ....  | .... | % | %
+
+song
+  intro:    pads arps lift prog=verse
+  drive:    pulse bassline pads arps prog=verse x2
+  verse:    drums bassline pads arps answer lift hit prog=verse
+  chorus:   drums bassline pads arps theme hit prog=chorus
+  break:    pads echo theme lift prog=chorus
+  chorus2:  drums bassline pads arps theme answer hit prog=chorus x2
+  outro:    pulse bassline pads echo hit prog=verse x2 -hat

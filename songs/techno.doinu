@@ -1,0 +1,72 @@
+# Dark techno: hard kick on every beat, rolling off-beat sub, one acid line
+# that opens up at the peaks. Change `key` first, then rewrite the `acid`
+# pattern (keep the `~` slides and `!` accents), then the acid `cutoff`/`res`.
+title Concrete Hall
+bpm 132
+key F phrygian
+reverb size=0.8 decay=0.7 damp=0.5
+delay time=3/16 feedback=0.45
+
+inst kick   kick.hard level=-3 decay=0.7
+inst sub    bass.sub level=-3 locut=40
+inst hat    hat.closed level=4
+inst ohat   hat.open level=3
+inst clap   clap.tight reverb=0.35
+inst tin    perc.tin   pan=0.35 delay=0.3 level=-4
+inst tom    tom.low    reverb=0.3
+inst acid   bass.acid level=3
+inst murk   bass.acid  cutoff=0.14 res=0.6 env=0.2 level=-3
+inst drone  pad.dark oct=3
+inst rise   fx.riser level=8
+inst boom   fx.impact
+inst crash  crash
+
+prog dark  i | i | i | i | i | i | II | vii
+
+pattern four
+  kick   x... x... x... x...
+
+pattern rumble
+  sub    . @1 @1 @1  . @1 @1 @1  . @1 @1 @1  . @1 @1 @1   gate=0.6
+
+pattern hats
+  hat    ..x. ..x. ..x. ..x o?  | ..x. ..xo ..x. ..x.
+  ohat   .... .... .... ..x.  | .... | .... | ....
+
+pattern ride_hats
+  hat    o.xo o.xo o.xo o.x o?
+  ohat   ..x. ..x. ..x. ..x.
+
+pattern perc
+  tin    x.. x.. x.. x.. x.. .  | ..x ..x ..x ..x .. x?50 .
+  clap   .... .... .... ....  | .... .... .... x...
+  tom    .... .... .... ....  | % | % | .... .... .... ..o x
+
+pattern acid_low
+  murk   @1 @1 . @1  . @1 2~ @1  . @1 @1' .  @1 . 7,~ @1
+
+pattern acid_line
+  acid   @1 @1! . @1'  . @1 2~ @1  . @1! @1' .  @1 . @3~ @1!
+  acid   @1 @1! . @1'  . @1 2~ @1  . @1' . @1!  @3~ @1 . 7,~
+  acid   @1 @1! . @1'  . @1 2~ @1  . @1! @1' .  @1 . @3~ @1!
+  acid   @1 . @1'! @1  2~ @1 . 5~  @1'! . @1 @1  5~ . 2! @1
+
+pattern bed
+  drone  @1 _ _ _ | _ _ _ _
+
+pattern lift
+  rise   .... | % | % | % | % | % | % | 1 _ _ _
+  tom    .... | % | % | % | % | % | x... x... x.x. x.x.  | x.x. x.x. x*2 x*2 x*2 x*4
+
+pattern hit
+  crash  x... .... .... ....  | .... | % | % | % | % | % | %
+  boom   x... .... .... ....  | .... | % | % | % | % | % | %
+
+song
+  intro:   four bed prog=dark
+  build:   four rumble hats perc bed prog=dark -clap
+  tease:   four rumble hats perc acid_low lift prog=dark
+  peak:    four rumble ride_hats perc acid_line hit prog=dark x2
+  break:   bed acid_low perc lift prog=dark -clap
+  peak2:   four rumble ride_hats perc acid_line acid_low hit prog=dark x2
+  outro:   four rumble hats bed hit prog=dark

@@ -1,0 +1,93 @@
+# Itsasargi, track 2. Dusty swung downtempo in F minor.
+# The motif (lead) is stated in `first`, thinned in `climb`, ornamented in `glow`,
+# and left as a fragment in `ebb`. The arp drifts in and out by level and filter sweeps.
+title Salt Lamp
+bpm 92
+key F minor
+swing 0.58
+reverb size=0.8 decay=0.7 damp=0.5
+delay time=3/16 feedback=0.45
+
+inst kick   kick.lofi
+inst snare  snare.lofi  level=-2 reverb=0.15
+inst hat    hat.lofi    level=-3 human=0.4 swing=0.62 pan=0.2
+inst bass   bass.rubber hicut=700
+inst keys   keys.rhodes chorus=0.3 reverb=0.3 pan=-0.15 human=0.2
+inst arp    pluck.synth delay=0.4 reverb=0.35 pan=0.35 gate=0.6
+inst pad    pad.warm    attack=1.5 release=3 reverb=0.5
+inst lead   lead.soft   delay=0.35 reverb=0.4 level=2
+inst dust   fx.vinyl
+
+prog main   Fm9 | Dbmaj7 | Abmaj7 | Cm7
+prog turn   Bbm9 | Eb9 | Abmaj7 | Dbmaj7 | Bbm9 | Eb9 | Fm9 | Cm7
+
+# --- drums ---------------------------------------------------------------------
+pattern beat
+  kick   x... ...o ..x. ....
+  snare  .... x>12... .... x>12..o
+  hat    x.o. x.ox x.o. x.x?50.
+
+pattern lightbeat
+  kick   x... .... ..x. ....
+  hat    ..o. x.o. ..o. x.o?60.
+
+pattern fill
+  snare  .... .... ..o. x.oo
+
+# --- low end and beds ----------------------------------------------------------
+pattern sub
+  bass   @1 _ _ .  . . @1 .  . . . .  @3 . @1 .
+
+pattern subsoft
+  bass   @1 _ _ _  _ _ . .
+
+pattern chords
+  keys   @ _ _ _  _ . . @  _ _ . .  . . @ .
+
+pattern chordslow
+  keys   @ _ _ _  _ _ . .  . . @ _  _ . . .
+
+pattern bed
+  pad    @ _ _ _
+
+pattern hiss
+  dust   1 _ _ _
+
+# --- arpeggio ------------------------------------------------------------------
+pattern drift
+  arp    @1 . @3 @4  . @2' . @3  @1' . @4 .  @3 . @2 .
+
+pattern driftthin
+  arp    @1 . @3 .  . @2'?60 . .  @1' . @4?70 .  @3 . . .
+
+# --- the motif and its returns ---------------------------------------------------
+pattern first
+  lead   5 _ 7 1'  _ . 3 .   | 3' _ _ 1'  _ . . .  | 5 _ 7 2'  _ . 7 .   | 7 _ _ 5  _ . . .
+  lead   5 _ 7 1'  _ . 3' .  | 5' _ 3' 1'  _ . . . | 2' _ 7 5  _ . 7 .   | 7 _ 5 _  _ . . .
+
+pattern climb
+  lead   5 _ 7 1'  _ . . .   | . . . .  . . . .    | 5 _ 7 2'  _ . . .   | . . . .  . . . .
+  lead   5 _ 7 1'  _ . 3' .  | 5' _ 3' 1'  _ . . . | 2' _ 7 5  _ . 7 .   | 7 _ 5 _  _ . . .
+
+pattern glow
+  lead   5 _ 7 1'  _ 3' 1' . | 3' _ _ 1'  _ . 5 .  | 5 _ 7 2'  _ 3' 2' . | 7 _ _ 5  _ . . .
+  lead   5' _ 3' 1'  _ . 3' . | 5' _ 3' 1'  _ . . . | 2' _ 7 5  _ 7 2' .  | 7 _ 5 _  _ _ . .
+
+pattern away
+  lead   6 _ . 4  _ . 1' .   | 7 _ 2' _  _ . . .   | 5 _ . 3  _ . 7 .    | 6 _ _ _  . . 3 .
+  lead   4 _ 6 1'  _ . 6 .   | 7 _ 2' 4'  _ . . .  | 3' _ 1' 5  _ . 7 .  | 5 _ _ _  _ . . .
+
+pattern ebb
+  lead   5 _ 7 1'  _ . . .   | . . . .  . . . .    | 5 _ 7 2'  _ . . .   | 7 _ _ 5  _ _ . .
+
+song
+  beam:    hiss bed chordslow prog=main x2 keys.hicut=500>3000 pad.level=-8>0
+  shore:   hiss bed chordslow lightbeat subsoft driftthin prog=main x2 arp.level=-14>-3 arp.hicut=900>4000 bass.level=-6>0
+  first:   hiss bed chords beat sub first prog=main pad.hicut=2500
+  inland:  hiss bed chords beat sub drift away prog=turn arp.hicut=1200>6000 arp.level=-6>-1 end=fill
+  again:   hiss bed chords beat sub driftthin first prog=main arp.level=-2>-12 pad.hicut=2500>5000
+  hush:    hiss bed chordslow subsoft drift prog=turn pad.hicut=4000>700 arp.delay=0.4>0.8 arp.level=-4 keys.level=-3 bass.level=-4
+  climb:   hiss bed chordslow lightbeat sub climb drift prog=main keys.hicut=600>6000 pad.hicut=700>5000 arp.level=-16>-4 end=fill
+  glow:    hiss bed chords beat sub drift glow prog=main x2 arp.hicut=3000>9000 lead.level=2>3
+  leeward: hiss bed chords beat sub driftthin away prog=turn arp.level=-3>-10 lead.level=1 hat.level=-3>-8 pad.hicut=5000>2500
+  ebb:     hiss bed chordslow driftthin ebb prog=main x2 pad.level=0>-14 keys.level=0>-12 keys.hicut=4000>600 arp.level=-8>-24 lead.reverb=0.4>0.9 lead.level=0>-10

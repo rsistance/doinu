@@ -1,0 +1,124 @@
+# Funk: syncopated sixteenth-note finger bass, clavinet comping, tight drums
+# with ghost snares, horn hook. Change `key` first (keep it dorian), then
+# `swing`; the hook to rewrite is `pattern horn_hook`.
+title Pocket Change
+bpm 104
+key D dorian
+swing 0.57
+reverb size=0.35 decay=0.3 damp=0.5
+master gain=-2
+
+inst kick   kick.punch  level=-4
+inst snare  snare.tight level=-3
+inst hat    hat.closed  human=0.6
+inst ohat   hat.open    level=-3
+inst conga  conga.high  pan=0.4 level=-4
+inst crash  crash
+inst rise   fx.riser
+inst bass   bass.finger
+inst clav   keys.clav   locut=110 pan=-0.25 level=2
+inst wurli  keys.wurli  pan=0.3 level=2
+inst horn   lead.brass  reverb=0.2 level=2
+
+prog vamp    i7 | i7 | IV7 | IV7
+prog chorus  IV7 | i7 | VII | v7
+prog bridge  III | IV7 | III | v7
+prog home    i7
+
+# ---- drums ----
+pattern hat_only
+  hat    x.xo x.xo x.xo x.x x?
+
+pattern beat
+  kick   x..x .... ..x. .... | x..x .... .xx. .... | x..x .... ..x. .... | x..x .... .xx. ..x.
+  snare  .... X..o .o.. X... | .o.. X..o .o.. X..o | .... X..o .o.. X... | .o.. X..o .o.. X.oo
+  hat    xoxo xoxo xoxo xox. | xoxo xoxo xoxo xoxo | xoxo xoxo xoxo xox. | xoxo xoxo xoxo x...
+  ohat   .... .... .... ...x | .... .... .... .... | .... .... .... ...x | .... .... .... ..x.
+
+pattern beat_chorus
+  crash  X... .... .... .... | .... .... .... .... | % | %
+  kick   x..x ..x. ..x. .x.. | x..x .... .xx. .... | x..x ..x. ..x. .x.. | x..x .... .xx. ..x.
+  snare  .... X..o .o.. X..o | .o.. X..o .o.. X... | .... X..o .o.. X..o | .o.. X..o .o. x*2  X o x x
+  hat    xoxo xoxo xoxo xox. | xoxo xoxo xoxo xoxo | xoxo xoxo xoxo xox. | xoxo xoxo xoxo ....
+  ohat   .... .... .... ...x | .... .... .... .... | .... .... .... ...x | .... .... .... ....
+  conga  ..x. .o.x ..x. .ox. | ..x. .o.x ..xo .x.o
+
+pattern congas
+  conga  ..x. .o.x ..x. .ox. | ..x. .o.x ..xo .x.o
+
+pattern roll
+  rise   1 _ _ _ | _ _ _ _ | _ _ _ _ | _ _ _ _
+  kick   x... .... x... .... | x... .... x... .... | x... x... x... x... | x... x... x... ....
+  snare  .... .... .... .... | .... .... .... x.x. | .... x... .... x.x. | x.x. x.x. xxxx  x*2 x*2 X*2 X*2
+  hat    x.x. x.x. x.x. x.x.
+
+# ---- bass: roots and sevenths, ghosts (`o`) between, lots of air ----
+pattern bass_vamp
+  bass   @1 . . @1   . o @4, @1   . . @1' .   o . @3, @4,
+  bass   @1 . . @1   . o @4, @1   . @1' . o   @4 . @3 .
+  bass   @1 . . @1   . o @4, @1   . . @1' .   o . @3, @4,
+  bass   @1 . . @1   . o @3, @4,  @1 . @1' o  . @4 @3 @2
+
+pattern bass_chorus
+  bass   @1 . @1' .   o @1' . @1   . @1 . @1'  o . @3, @4,
+  bass   @1 . @1' .   o @1' . @1   . @1 @3 .   @4 . @1' .
+  bass   @1 . @1' .   o @1' . @1   . @1 . @1'  o . @3 @2
+  bass   @1 . @1' .   o @1' . @1   . @1' @4 @3  @2 . @1 .
+
+pattern bass_stops
+  bass   @1 . . .   . . . .   . . . @1   . @3, @4, .
+
+# ---- clavinet: short stabs and muted ghost roots ----
+pattern clav_comp
+  clav   . . @ .   o @ . o   . @ . o   @ . o @    | . o @ .   o @ . @   . o @ .   @ o . o   gate=0.5
+
+pattern clav_chorus
+  clav   @ . o @   . o @ .   o @ . o   @ . @ o    | @ . o @   . o @ .   o @ o @   . @ o .   gate=0.5
+
+pattern clav_stops
+  clav   @! . . .   . . . .   . . . .   . . . .   gate=0.5
+
+# ---- wurli ----
+# Verse: a three-note pickup answering the bass, in the gaps on beats 3-4.
+pattern wurli_lick
+  wurli  . . . .  . . . .  . . 5 7  1' _ . .    | . . . .  . . . .  . 1' . 7  5 _ . .
+  wurli  . . . .  . . . .  . . 4 6  1' _ . .    | . . . .  . . 3' .  1' . 7 .  5 4 5 .
+
+pattern wurli_pad
+  wurli  @ _ _ .  . . @ _  _ _ . .  . . . .     | @ _ _ .  . . . .  . @ _ .  . . . .
+
+pattern wurli_swell
+  wurli  @ _ _ _  _ _ _ _  _ _ _ _  _ _ _ _     | % | % | @ _ _ _  @ _ _ _  @ _ @ _  @ . . .
+
+# ---- horns ----
+# Hook: two stabs and a held leap; second pass climbs higher, lands on 1.
+pattern horn_hook
+  horn   6 . . 6  . 1' . .  2' _ _ .  . . . .   | 5 . . 5  . 7 . .  1' _ _ .  . . 7 1'
+  horn   2' . . 2'  . 1' . 7  _ _ . .  . . . .  | . . 5 7  . 2' . 1'  _ . 7 .  5 _ . .
+  horn   6 . . 6  . 1' . .  3' _ _ .  . . 2' 1' | 5 . . 5  . 7 . .  1' _ _ .  . . 7 1'
+  horn   2' . . 2'  . 1' . 7  _ _ . .  . . 4 5  | 7 . 1' .  . . 1'! _  _ _ . .  . . . .
+
+pattern horn_stabs
+  horn   . . . .  . . . .  . . . .  . . . .     | [1 5]! . . [1 5]  . . . .  . . . .  . . . .
+  horn   . . . .  . . . .  . . . .  . . . .     | [1 4]! . . [1 4]  . . [2 5] _  . . . .  . . . .
+
+pattern ending
+  crash  X... .... .... ....
+  kick   X... .... .... ....
+  snare  X... .... .... ....
+  bass   @1 _ _ _  . . . .  . . . .  . . . .
+  clav   @! _ _ _  . . . .  . . . .  . . . .
+  horn   [1 5 1']! _ _ _  _ _ . .  . . . .  . . . .
+
+song
+  intro:   clav_comp hat_only prog=vamp
+  groove:  beat bass_vamp clav_comp prog=vamp
+  verse:   beat bass_vamp clav_comp wurli_lick prog=vamp x2
+  chorus:  beat_chorus bass_chorus clav_chorus wurli_pad horn_hook prog=chorus -conga
+  verse2:  beat bass_vamp clav_comp wurli_lick horn_stabs congas prog=vamp x2
+  chorus2: beat_chorus bass_chorus clav_chorus wurli_pad horn_hook prog=chorus
+  break:   beat bass_vamp congas prog=vamp -ohat
+  build:   roll bass_stops clav_stops wurli_swell prog=bridge
+  final:   beat_chorus bass_chorus clav_chorus wurli_pad horn_hook prog=chorus x2
+  outro:   beat bass_vamp clav_comp wurli_lick prog=vamp -horn
+  end:     ending prog=home

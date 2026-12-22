@@ -1,0 +1,102 @@
+# Trap: long sliding 808, rolling hats with ratchets, half-time snare, dark bell.
+# Change `key` first (everything is degrees and chord tones), then `prog main`,
+# then the `*2 *3 *4` ratchets in pattern `hats` to change how the hats roll.
+title Cold Corridor
+bpm 140
+key F minor
+reverb size=0.7 decay=0.6 damp=0.5
+delay time=3/16 feedback=0.35
+master gain=-2
+
+inst kick   kick.punch
+inst sub    bass.808     decay=1.6 oct=1
+inst snare  snare.trap
+inst clap   clap.808
+inst hat    hat.tick
+inst ohat   hat.808open
+inst bell   bell.digital
+inst pluck  pluck.synth  pan=0.3
+inst pad    pad.dark
+inst crash  crash
+inst riser  fx.riser
+inst boom   fx.impact
+
+prog main    i | i | VI | v
+prog bridge  VI | VI | iv | v
+
+# --- drums -----------------------------------------------------------------
+# half-time: the snare lands on beat 3 only; the kick follows the 808
+pattern drums
+  kick   x... ...x .... ..x.  | x... .... .... x...
+  kick   x... ...x .... ..x.  | x..x .... .... x.x.
+  snare  .... .... x... ....  | .... .... x... ....
+  snare  .... .... x... ....  | .... .... x... ... o?
+
+pattern drums_thin
+  kick   x... .... .... ....  | x... .... .... ..x.
+  snare  .... .... x... ....
+
+pattern claps
+  clap   .... .... x... ....  | .... .... x... ....  | .... .... x... ....  | .... .... x... .x..
+
+# eighth-note hats; *2 = sixteenths, *3 = triplet roll, *4 = thirty-seconds
+pattern hats
+  hat    x x x x*2  x x x*3 x     | x x x*2 x  x x*4 x x?
+  hat    x x x x    x*3 x x x*2   | x x*2 x x  x x X*4 o*3
+  ohat   . . . .  . . . .         | . . . .  . . . x?60
+
+pattern hats_busy
+  hat    x x*2 x x*3  x x x*2 x   | x*2 x x x*4  x x x*3 x*3
+  hat    x x x*2 x    x*3 x*3 x x | x x*2 x*2 x  X*4 x X*4 o*6
+  ohat   . . . x  . . . .         | . . . .  . . . x
+
+pattern hats_sparse
+  hat    x . x .  x . x x*2       | x . x .  x . x*3 .
+
+# --- 808 ---------------------------------------------------------------------
+# long notes, gaps before the snare, `~` slides into the next note
+pattern low
+  sub    @1 _ _ _  _ _ . @1   _ _ _ _  . . @1 _    | @1 _ _ _  _ _ _ _   _ _ . .  @3~ _ @1'~ _
+  sub    @1 _ _ _  _ _ . @1   _ _ _ _  . . @3~ _   | @1 _ _ @1  _ _ _ _  _ _ . .  @1 _ @3~ _
+
+pattern low_thin
+  sub    @1 _ _ _  _ _ _ _   _ _ _ _  . . . .      | @1 _ _ _  _ _ _ _   _ _ . .  . . @3~ _
+
+# --- melody ------------------------------------------------------------------
+pattern bells
+  bell   1' . . 5   . . 3 .   . . 5 .   1' . 7 .   | 1' . . 5   . . 3 .   . . 2 .   3 _ . .
+  bell   6 . . 3    . . 1' .  . . 6 .   1' . 7 .   | 7 . . 5    . . 2 .   5 _ _ _   . . . .
+
+pattern bells_high
+  bell   1' . . 5   . . 3 .   . . 5 .   1' . 2' .  | 3' . . 1'  . . 5 .   . . 2 .   3 _ . .
+  bell   6 . . 3    . . 1' .  . . 3' .  1' . 7 .   | 7 . . 5    . . 2' .  7 _ _ _   . . 5?70 .
+
+pattern bells_far
+  bell   1' . . .   . . 3 .   . . . .   . . . .    | . . . 5    . . . .   . . 2 .   3 _ . .
+  bell   6 . . .    . . 1' .  . . . .   . . . .    | 7 . . .    . . 2 .   5 _ _ _   . . . .
+
+pattern arp
+  pluck  @1 . @3 .  @2' . @3 .  @1 . @3 .  @2' . @3 @1'  gate=0.6
+
+pattern dark
+  pad    @ _ _ _ _ _ _ _
+
+# --- transitions -------------------------------------------------------------
+pattern hit
+  crash  x . . .  | . . . . | . . . . | . . . . | . . . . | . . . . | . . . . | . . . .
+  boom   x . . .  | . . . . | . . . . | . . . . | . . . . | . . . . | . . . . | . . . .
+
+pattern lift
+  riser  . . . .  | . . . . | . . . . | . . . . | . . . . | . . . . | . . . . | 1 _ _ _
+  snare  .... .... .... .... | % | % | % | % | % | % | .... .... x.x. x*2 x*2 x*4 x*4
+
+song
+  intro:   dark bells_far prog=main x2
+  build:   dark bells_far hats_sparse low_thin lift prog=main
+  verse:   hit drums hats low_thin dark bells_far prog=main x2
+  hook:    hit drums claps hats_busy low dark bells arp prog=main x2
+  break:   dark bells arp lift prog=bridge
+  verse2:  hit drums hats low bells_far arp prog=main x2
+  hook2:   hit drums claps hats_busy low dark bells_high arp prog=main x2
+  outro:   hit drums_thin hats_sparse low_thin dark bells_far prog=main -boom -crash
+  end:     dark bells_far prog=main -pad
