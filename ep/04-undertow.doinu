@@ -1,19 +1,21 @@
 # Track 4 of 'Itsasargi' - the dark centre. Half-time drums, low drone,
 # sparse digital bells into a long delay, a reed lead that appears only twice.
+# A quiet harp answers in the gaps and rolls the last chord home.
 title Gau Minean
 bpm 76
 key C# minor
 reverb size=0.9 decay=0.85 damp=0.45
 delay time=3/8 feedback=0.6
 
-inst kick   kick.deep
-inst snare  snare.brush  reverb=0.35 level=-2
+inst kick   kick.deep    human=0.1
+inst snare  snare.brush  reverb=0.35 level=-2 human=0.2
 inst hat    hat.pedal    level=-6 pan=0.3 human=0.4
 inst drone  pad.drone    level=-2
 inst pad    pad.warm     attack=2 release=4 reverb=0.5
 inst bass   bass.sub     attack=0.3 release=1.2 level=-2
-inst bell   bell.digital hicut=5000 reverb=0.5 delay=0.55 pan=-0.25 level=-2
-inst lead   lead.reed    reverb=0.5 delay=0.25 pan=0.15 level=2
+inst bell   bell.digital hicut=5000 reverb=0.5 delay=0.55 pan=-0.25 level=-2 human=0.2
+inst lead   lead.reed    reverb=0.5 delay=0.25 pan=0.15 level=2 human=0.15
+inst harp   pluck.harp   reverb=0.5 delay=0.2 pan=0.35 level=-3 human=0.25
 inst wind   fx.wind      level=-4
 
 prog main   C#m7 | C#m7 | Amaj7 | Amaj7 | F#m7 | F#m7 | G#m7 | G#m7
@@ -28,61 +30,93 @@ pattern breath
   wind   1 _ _ _ | _ _ _ _ | _ _ _ _ | _ _ . .
 
 pattern wash
-  pad    @ _ _ _ | _ _ _ _
+  pad    @ _ _ _ | _ _ _ _ | @ _ _ _ | _ _ _ _ | @ _ _ _ | _ _ _ _ | @ _ _ _ | _ _ _ _ vel=66>92
+
+# the last two bars of the turn each get their own chord
+pattern wash_turn from wash
+  pad    @ _ _ _ | _ _ _ _ | @ _ _ _ | _ _ _ _ | @ _ _ _ | _ _ _ _ | @ _ _ _ | @ _ _ _ vel=90>68
+
+# the still progression settles back on the home chord in its fourth bar
+pattern wash_still from wash
+  pad    @ _ _ _ | _ _ _ _ | @ _ _ _ | @ _ _ _ vel=84>66
 
 pattern floor
-  bass   @1 _ _ _  _ _ . . | @1 _ _ _  @3 _ _ .
+  bass   @1 _ _ _  _ _ . . | @1 _ _ _  @3:66 _ _ . | @1 _ _ _  _ _ . . | @1 _ _ _  . . @3:60 _ vel=76>92
 
 # --- drums ---------------------------------------------------------------------
 pattern pulse
-  kick   x... .... .... .... | x... .... .... ..o.
+  kick   x... .... .... .... | x... .... .... ..o. | x... .... .... .... | x... .... ...o/2 ..o.
 
 pattern beat
   kick   x... .... .... ..o. | x... ...x .... ....
-  snare  .... .... x... .... | .... .... x... ...o
+  snare  .... .... x>8 . . . .... | .... . . . o?40 x>6 . . . ...o | .... .... x>8 . . . .... | .... .... x>6 . . . . o/2 . o
+
+pattern beat_late from beat
+  kick   x... .... .... ..o. | x... ...x .... .... | x... .... .... ..o. | x... ...x .... . . o/2 .
 
 pattern ticks
-  hat    ..x. ..o. ..x. ..o. | ..x. ..o. ..x. ..oo?40
+  hat    x(3,8,2) | . . x . . . o o?40 | x(3,8,2) | . . o . . . x o/2 vel=52>78
 
 pattern fill
-  snare  .... .... x... o.oo
+  snare  .... .... ..o. o.o. vel=50>88
 
 # --- bells: the motif falls 5 - 3' - 2' - 1' -----------------------------------
 pattern bells
-  bell   5 . . .  3' . 2' . | 1' . . .  . . 7 .  | 3' . . .  1' . 7 . | 5 . . .  . . . .
-  bell   6 . . .  1' . 3' . | 1' . . .  . . 6 .  | 7 . . .  2' . 4' . | 2' . . .  . . . .
+  bell   5 . . .  3'! . 2':62 . | 1' . . .  . . 7:56 . | 3' . . .  1' . 7:58 . | 5 . . .  . . . . | 6 . . .  1' . 3':70 . | 1' . . .  . . 6:58 . | 7 . . .  2'! . 4':74 . | 2' . . .  . . . . vel=66>88
 
-pattern bells_few
-  bell   5 . . .  . . . .   | . . . .  1' . 7?60 . | 3' . . .  . . . .  | . . . .  5?70 . . .
-  bell   6 . . .  . . 1'?60 . | . . . .  . . . .   | 7 . . .  2' . . .  | . . . .  . . 5?50 .
+# first hints of the motif, with most of it missing
+pattern bells_few from bells
+  bell   5 . . .  . . . . | . . . .  1' . 7?60 . | 3' . . .  . . . . | . . . .  5?70 . . . | 6 . . .  . . 1'?60 . | . . . .  . . . . | 7 . . .  2' . . . | . . . .  . . 5?50 . vel=54>80
+
+# after the hollow the motif climbs, preparing the second lament
+pattern bells_rise from bells
+  bell   5 . . .  3' . 2':60 . | 1' . . .  . . . . | 3' . . .  5'! . 3':68 . | 1' . . .  . . . . | 6 . . .  1' . 3':72 . | 4'! . . .  . . 3':68 . | 2' . . .  4' . 2':74 . | 7 . . .  . . . . vel=62>98
 
 pattern bells_far
-  bell   . . . .  . . @3 .  | . . . .  . . . .   | . . . .  . . @1' . | . . . .  . . . .
+  bell   . . . .  . . @3 . | . . . .  . . . . | . . . .  . . @1' . | . . . .  . . . . vel=58>72
+
+# the same distant light, now answering the ends of the lead's phrases
+pattern bells_answer from bells_far
+  bell   . . . .  . . . . | . . . .  . . @3 . | . . . .  . . . . | . . . .  . . @1' . vel=60>76
 
 pattern bells_turn
-  bell   3' . . .  1' . 7 . | 5 . . .  . . . .   | 5 . . .  7 . 2' .  | 3' . . .  . . . .
-  bell   1' . . .  6 . 4 .  | 3 . . .  . . 6 .   | 7 . . .  2' . 4' . | 2' . . .  . . . .
+  bell   3'! . . .  1' . 7:60 . | 5 . . .  . . . . | 5 . . .  7 . 2':66 . | 3' . . .  . . . . | 1' . . .  6 . 4:58 . | 3 . . .  . . 6:56 . | 7 . . .  2' . 4':70 . | 2' . . .  . . . . vel=88>70
 
-pattern bells_last
-  bell   5 . . .  3' . 2' . | 1' . . .  . . . .  | 3' . . .  . . 1'?60 . | 1 . . .  . . . .
+pattern bells_ebb from bells_turn
+  bell   3' . . .  1' . 7:54 . | 5 . . .  . . . . | 7 . . .  . . 2':60 . | 3' . . .  . . . . | 1' . . .  6 . . . | 4 . . .  . . 6?50 . | 7 . . .  2' . . . | 7 . . .  . . . . vel=86>58
+
+pattern bells_last from bells
+  bell   5 . . .  3'! . 2':58 . | 1' . . .  . . 7/2 . | 3' . . .  1' . 7:52 . | 5 . . .  . . . . vel=82>60
+
+# one more fall, then only fragments, and the last note is home
+pattern bells_home from bells_last
+  bell   5 . . .  3'! . 2':58 . | 1' . . .  . . . . | 3' . . .  1' . 7:54 . | 1' . . .  . . . . | . . . .  5 . . . | . . . .  . . . . | 3' . . .  . . 2':48 . | 1' . . .  . . . . vel=80>54
+
+# --- harp: rolled chords and a small ripple in the gaps -------------------------
+pattern roll
+  harp   @ _ _ _ | _ . . . | @ _ _ _ | _ . . . | @ _ _ _ | _ . . . | @ _ _ _ | _ . . . strum=0.7 vel=76>56
+
+pattern ripple
+  harp   . . . .  . . . . | . . x x  x x . . | . . . .  . . . . | . . x x  x _ . . arp=up vel=48>78
+
+pattern farewell
+  harp   @ _ _ _ strum=0.9 vel=62
 
 # --- lead: the same motif, sung slowly; second time it climbs ------------------
 pattern lament
-  lead   5 _ _ _  3' _ 2' _ | 1' _ _ _  _ _ . .  | 3' _ _ _  1' _ 7 _  | 5 _ _ _  _ . . .
-  lead   6 _ _ _  1' _ 3' _ | 4' _ _ 3'  _ _ . . | 2' _ _ _  7 _ 5 _   | 5 _ _ _  _ _ . .
+  lead   5 _ _ _  3' _ 2':66 _ | 1' _ _ _  _ _ . . | 3' _ _ _  1' _ 7:64 _ | 5 _ _ _  _ . . . | 6 _ _ _  1' _ 3':78 _ | 4'! _ _ 3':72  _ _ . . | 2' _ _ _  7 _ 6:66 _ | 5:74 _ _ _  _ _ . . vel=66>90
 
-pattern lament_high
-  lead   5 _ _ _  3' _ 2' _ | 1' _ _ 7  1' _ . . | 3' _ _ _  5' _ 3' _ | 1' _ _ _  _ . . .
-  lead   6 _ _ _  1' _ 3' _ | 4' _ 3' _  1' _ . . | 2' _ _ _  4' _ 2' _ | 7 _ _ _  _ _ . .
+pattern lament_high from lament
+  lead   5 _ _ _  3' _ 2':70 _ | 1' _ _ 7:62  1' _ . . | 3' _ _ _  5'! _ 3':76 _ | 1' _ _ _  _ . . . | 6 _ _ _  1' _ 3':82 _ | 4'! _ 3':76 _  1' _ . . | 2' _ _ _  4' _ 2':74 _ | 7:76 _ _ _  _ _ . . vel=70>98
 
 song
   dark:    ground breath prog=still drone.level=-14>-2 wind.level=-16>-4
   signal:  ground breath wash bells_few prog=main pad.hicut=300>1500 pad.level=-8>0
   tide:    ground wash floor pulse bells prog=main pad.hicut=1500>5000 bass.level=-12>-2
   beacon:  ground wash floor beat bells_far lament prog=main bell.delay=0.55>0.8
-  drift:   breath wash floor pulse bells_turn prog=turn pad.hicut=5000>2500
-  hollow:  ground breath wash bells_last prog=still x2 pad.hicut=2500>500 bell.hicut=1200 bell.reverb=0.8
-  swell:   ground wash floor beat bells prog=main pad.hicut=500>6000 bell.hicut=1500>5000 end=fill
-  return:  ground wash floor beat ticks bells_far lament_high prog=main lead.level=3 pad.level=1
-  ebb:     ground breath wash floor pulse bells_turn prog=turn pad.hicut=6000>1800 bass.level=-2>-10 kick.level=0>-8
-  dusk:    ground breath wash bells_last prog=still x2 pad.level=0>-24 pad.hicut=1800>400 drone.level=-2>-18 bell.reverb=0.5>0.9
+  drift:   breath wash_turn floor pulse bells_turn roll prog=turn pad.hicut=5000>2500
+  hollow:  ground breath wash_still bells_last prog=still x2 pad.hicut=2500>500 bell.hicut=1200 bell.reverb=0.8
+  swell:   ground wash floor beat bells_rise ripple prog=main pad.hicut=500>6000 bell.hicut=1500>5000 harp.level=-10>-3 end=fill
+  return:  ground wash floor beat_late ticks bells_answer lament_high prog=main lead.level=3 pad.level=1
+  ebb:     ground breath wash_turn floor pulse bells_ebb prog=turn pad.hicut=6000>1800 bass.level=-2>-10 kick.level=0>-8
+  dusk:    ground breath wash_still bells_home prog=still pad.level=0>-24 pad.hicut=1800>400 drone.level=-2>-18 bell.reverb=0.5>0.9 end=farewell

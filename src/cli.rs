@@ -31,6 +31,8 @@ doinu — a terminal tracker and agentic music station
                             write a starter song in a style
   doinu check FILE          parse and lint; every mistake with its line and fix
   doinu analyze FILE        render and report the mix in numbers
+  doinu review FILE         a teacher's and a producer's notes: melody against
+                            the chords, leaps, dynamics, register, arrangement
   doinu render FILE [-o OUT.wav]
                             bounce to a WAV file
   doinu play FILE [--watch] play in the terminal; --watch reloads on save
@@ -174,6 +176,35 @@ fn load_checked(path: &Path) -> Result<Song> {
     let (song, diags) = check_source(&read(path)?);
     print_diags(&diags);
     song.ok_or_else(|| anyhow!("{} has errors", path.display()))
+}
+
+/// Everything a second pair of ears would say, for an agent to act on.
+fn review_cmd(path: &Path) -> Result<i32> {
+    let source =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    sounds::set_song_dir(
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    );
+    let r = crate::ai::review(&source);
+    for (title, lines) in [
+        ("errors — the song does not load", &r.errors),
+        ("warnings — it sounds worse than it should", &r.warnings),
+        ("notes — what would make it better music", &r.craft),
+    ] {
+        if !lines.is_empty() {
+            println!("{title}:");
+            for l in lines {
+                println!("  - {l}");
+            }
+            println!();
+        }
+    }
+    if r.errors.is_empty() && r.warnings.is_empty() && r.craft.is_empty() {
+        println!("nothing to improve that doinu can measure: now it is a matter of taste");
+    }
+    Ok(i32::from(!r.errors.is_empty()))
 }
 
 fn analyze(path: &Path) -> Result<i32> {
@@ -837,6 +868,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         Some("new") => new(&args[1..]),
         Some("check") => check(&path_arg(1)?),
         Some("analyze") => analyze(&path_arg(1)?),
+        Some("review") => review_cmd(&path_arg(1)?),
         Some("render") => render_cmd(&path_arg(1)?, flag_value(&["-o", "--out"])),
         Some("play") => play(&path_arg(1)?, args.iter().any(|a| a == "--watch")),
         Some("ask") => ask(

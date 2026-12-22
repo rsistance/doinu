@@ -89,6 +89,13 @@ song
 - **`doinu chop FILE.wav`** cuts a recording at its hits (or into N equal
   parts) and writes the slices; `hits=1` on a sample does the same inside a
   song.
+- **Shorthand that makes music less mechanical**: euclidean rhythms
+  `x(3,8)`, steps that come round every Nth pass `x/4`, `pattern b from a`
+  variations, `arp=updown`, `strum=0.5`, lane swells `vel=60>110`.
+- **`doinu review FILE`**: a teacher's and a producer's notes for an agent
+  to act on — strong beats that miss the chord, unrecovered leaps, flat
+  dynamics, pads in the bass register, a drum bar that never changes, an
+  ending away from home. The Ask engine runs the same checks on its drafts.
 - **Movement.** `pad.hicut=400>12000` on a section opens a filter across
   it; `bass.level=-18>0` fades a part in. Level, filters, sends and pan can
   each be held or moved per section.
@@ -122,6 +129,14 @@ under the pointer does.
   half and double time; each section has its own tempo stepper.
 - WAV files beside the song show under **YOUR SAMPLES** in the sound list,
   and the Instrument tab draws the recording with its region and slices.
+- **Piano**: a pitched instrument shows a keyboard under its notes and on
+  its Instrument tab. Keys light in the instrument's colour as the song
+  plays them, the notes of the selected step are marked, dots show the
+  song's key. Click a key to hear it; while writing notes the key goes on
+  the selected step and the cursor moves on.
+- **Whole-line tools** under the notes: move a line up or down a scale step
+  or an octave, slide it earlier or later, reverse it, double its length,
+  humanise its loudness, clear it. One click each, all undoable.
 - **Pads**: a fourth tab with sixteen pads, one per instrument, played with
   the mouse or `1234 QWER ASDF ZXCV`. Arm **Rec**, press play, and what you
   drum is written into the playing section, snapped to the grid.

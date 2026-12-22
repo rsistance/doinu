@@ -9,11 +9,13 @@ to hear it.
 ```sh
 doinu new lofi -o song.doinu     # optional: start from a style (doinu styles)
 doinu check song.doinu           # every mistake, with its line and the fix
+doinu review song.doinu          # a teacher's and a producer's notes on the music
 doinu analyze song.doinu         # render it and read the mix back as numbers
 doinu render song.doinu -o song.wav
 ```
 
-Run `check` after every edit and `analyze` when the notes are in place. Fix
+Run `check` after every edit, `review` when the notes are in place and
+`analyze` when the mix matters. Fix
 what they report; both name the line or the instrument and say what to write
 instead. If a person has the tracker open (`doinu song.doinu`) or runs
 `doinu play song.doinu --watch`, they hear each save a moment later.
@@ -199,7 +201,22 @@ continued, not two voices — for a second voice use `[1 3]` stacks or a
 second `inst`.
 
 Lane options go at the end of the line: `oct=3` `gate=0.5` `vel=80`
-`transpose=12`.
+`transpose=12`, and the four below.
+
+### Writing less, saying more
+
+| write | get |
+|---|---|
+| `x(3,8)` | three hits spread evenly over eight steps: `x..x..x.`. `x(5,16,2)` rotates by two steps. Any step can lead: `o(7,16)`, `@1(3,8)`. The classic off-centre rhythms without counting dots |
+| `x/4` | a step that sounds only on the last of every four passes of its lane: a fill, a turnaround or an extra note that comes round. `/2` to `/16` |
+| `pattern b from a` | `b` starts as a copy of `a`; each line you write replaces that instrument's lane. Variations cost one line, so write them: a second verse with a new melody, a drop with busier hats |
+| `arp=up` | on a lane, every `x` or `@` plays one note of the current chord, walking it: `up`, `down`, `updown`, `random`, `converge` (outside in). `octaves=2` carries the walk up a second octave. `keys x x x x x x x x arp=updown` follows any progression |
+| `strum=0.5` | chords on this lane are spread from the bottom note up, over that fraction of the step: a guitar, a harp, a rolled piano chord |
+| `vel=60>110` | the lane swells from 60 to 110 across its own bars, then starts again. `vel=110>60` falls away. Steps with their own `:N` or `!` keep it |
+
+A line where every note is equally loud sounds like a machine. Give each
+melody a shape: a lane swell, `!` on the note the phrase aims at, `:60` on
+the notes that only pass by.
 
 ### Stay in key without trying
 
@@ -302,6 +319,22 @@ With no `song` block, all patterns loop together — handy while sketching.
   `doinu sounds NAME` says which.
 - **Space.** Pads and leads take reverb, bass and kick take none. `delay` on
   a sparse lead fills the gaps for free.
+
+## Reading `review`
+
+`doinu review FILE` is a second pair of ears. After `check` is clean, run it
+and act on what it says; it reads the notes, not only the syntax:
+
+- a tune whose strong beats (1 and 3) miss the chord under them
+- leaps of a fifth or more that are not followed by a step back
+- a tune that only jumps, never reaches a high point, or wanders over more
+  than two octaves
+- pads and keys sitting in the bass register
+- a snare or hat that plays one identical bar all song long
+- every note of a part equally loud
+- a last section that stops away from the home chord
+- drums that never drop out, a first section that is already full, a song
+  where nothing moves over time, a melody that never varies
 
 ## Reading `analyze`
 

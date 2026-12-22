@@ -73,6 +73,9 @@ pub fn step(s: &Step) -> String {
     if s.chance < 100 {
         write!(out, "?{}", s.chance).ok();
     }
+    if s.every > 1 {
+        write!(out, "/{}", s.every).ok();
+    }
     match s.nudge {
         0 => {}
         n if n < 0 => {
@@ -91,6 +94,7 @@ fn plain_hit(s: &Step) -> bool {
         && s.ratchet == 1
         && s.chance == 100
         && s.nudge == 0
+        && s.every < 2
         && matches!(s.vel, None | Some(127 | 55))
 }
 
@@ -124,7 +128,26 @@ pub fn lane_body(lane: &Lane) -> String {
         .collect::<Vec<_>>()
         .join(" | ");
     for (k, v) in &lane.opts {
-        write!(out, " {k}={}", number(*v)).ok();
+        match k.as_str() {
+            "vel_to" => {}
+            "strum" => {
+                write!(out, " strum={}", number(*v)).ok();
+            }
+            "arp" => {
+                let mode = crate::parse::ARPS
+                    .get((*v as usize).saturating_sub(1))
+                    .unwrap_or(&"up");
+                write!(out, " arp={mode}").ok();
+            }
+            "vel" => match lane.opt("vel_to") {
+                Some(to) => write!(out, " vel={}>{}", number(*v), number(to)).ok(),
+                None => write!(out, " vel={}", number(*v)).ok(),
+            }
+            .unwrap_or(()),
+            _ => {
+                write!(out, " {k}={}", number(*v)).ok();
+            }
+        }
     }
     out
 }

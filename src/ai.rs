@@ -500,6 +500,7 @@ pub fn review(source: &str) -> Review {
     let program = Arc::new(compile(&song));
     let rendered = render(&program, 600.0);
     r.craft = crate::analyze::craft_notes(&song, &rendered);
+    r.craft.extend(crate::analyze::music_notes(&song, &program));
     r.report = format!(
         "{}\n{}",
         crate::analyze::harmony_report(&song, &program),

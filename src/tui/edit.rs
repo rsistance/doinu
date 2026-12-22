@@ -510,3 +510,142 @@ mod tests {
         reparses(&s);
     }
 }
+
+/// A change made to every note of one lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaneTool {
+    StepUp,
+    StepDown,
+    OctaveUp,
+    OctaveDown,
+    Earlier,
+    Later,
+    Reverse,
+    Double,
+    Humanise,
+    Clear,
+}
+
+impl LaneTool {
+    pub const ALL: [(Self, &'static str); 10] = [
+        (Self::StepUp, " ↑ Note "),
+        (Self::StepDown, " ↓ Note "),
+        (Self::OctaveUp, " ⇈ Octave "),
+        (Self::OctaveDown, " ⇊ Octave "),
+        (Self::Earlier, " ◂ Earlier "),
+        (Self::Later, " Later ▸ "),
+        (Self::Reverse, " ⇄ Reverse "),
+        (Self::Double, " ×2 Longer "),
+        (Self::Humanise, " ≈ Humanise "),
+        (Self::Clear, " ✕ Clear "),
+    ];
+
+    pub fn done(self) -> &'static str {
+        match self {
+            Self::StepUp => "every note moved up one step of the scale",
+            Self::StepDown => "every note moved down one step of the scale",
+            Self::OctaveUp => "the line moved up an octave",
+            Self::OctaveDown => "the line moved down an octave",
+            Self::Earlier => "the line now starts one step earlier",
+            Self::Later => "the line now starts one step later",
+            Self::Reverse => "the line now runs backwards",
+            Self::Double => "the line is twice as long: change the second half to vary it",
+            Self::Humanise => "loudness now varies from note to note, strongest on the beat",
+            Self::Clear => "the line is empty",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            Self::StepUp => "Move every note of this line up one step of the scale",
+            Self::StepDown => "Move every note of this line down one step of the scale",
+            Self::OctaveUp => "Move this line up an octave",
+            Self::OctaveDown => "Move this line down an octave",
+            Self::Earlier => {
+                "Slide the whole line one step earlier; what falls off the front comes round"
+            }
+            Self::Later => "Slide the whole line one step later",
+            Self::Reverse => "Play this line backwards",
+            Self::Double => "Repeat the line so it is twice as long, ready to vary",
+            Self::Humanise => "Give each note its own loudness, strongest on the beat",
+            Self::Clear => "Silence every step of this line",
+        }
+    }
+}
+
+pub fn lane_tool(lane: &mut Lane, tool: LaneTool, scale: i32) {
+    let shift = |p: &mut Pitch, steps: i32, octaves: i32| match p {
+        Pitch::Degree { degree, octave, .. } => {
+            let at = *degree - 1 + *octave * scale + steps + octaves * scale;
+            *degree = at.rem_euclid(scale) + 1;
+            *octave = at.div_euclid(scale);
+        }
+        Pitch::Tone { index, octave } => {
+            *octave += octaves;
+            *index = (*index - 1 + steps).clamp(0, 6) + 1;
+        }
+        Pitch::Abs(m) => *m = (*m + steps + 12 * octaves).clamp(0, 127),
+    };
+    let mut each = |steps: i32, octaves: i32| {
+        for step in lane.bars.iter_mut().flatten() {
+            if let Cell::Notes(notes) = &mut step.cell {
+                for p in notes {
+                    shift(p, steps, octaves);
+                }
+            }
+        }
+    };
+    match tool {
+        LaneTool::StepUp => each(1, 0),
+        LaneTool::StepDown => each(-1, 0),
+        LaneTool::OctaveUp => each(0, 1),
+        LaneTool::OctaveDown => each(0, -1),
+        LaneTool::Earlier | LaneTool::Later | LaneTool::Reverse => {
+            let sizes: Vec<usize> = lane.bars.iter().map(Vec::len).collect();
+            let mut all: Vec<Step> = lane.bars.drain(..).flatten().collect();
+            let one = 1.min(all.len());
+            match tool {
+                LaneTool::Earlier => all.rotate_left(one),
+                LaneTool::Later => all.rotate_right(one),
+                _ => all.reverse(),
+            }
+            let mut rest = all.into_iter();
+            lane.bars = sizes
+                .iter()
+                .map(|n| rest.by_ref().take(*n).collect())
+                .collect();
+        }
+        LaneTool::Double => {
+            let copy = lane.bars.clone();
+            lane.bars.extend(copy);
+        }
+        LaneTool::Humanise => {
+            for bar in &mut lane.bars {
+                let n = bar.len().max(1);
+                for (i, step) in bar.iter_mut().enumerate() {
+                    if matches!(step.cell, Cell::Rest | Cell::Hold) {
+                        continue;
+                    }
+                    // Downbeats lead, off-beats follow, the rest fall between.
+                    let place = i * 16 / n;
+                    let weight = if place % 8 == 0 {
+                        112
+                    } else if place % 4 == 0 {
+                        100
+                    } else if place % 2 == 0 {
+                        88
+                    } else {
+                        74
+                    };
+                    let wobble = (i * 37 + n * 11) % 9;
+                    step.vel = Some((weight + wobble as i32 - 4).clamp(1, 127) as u8);
+                }
+            }
+        }
+        LaneTool::Clear => {
+            for step in lane.bars.iter_mut().flatten() {
+                *step = Step::rest();
+            }
+        }
+    }
+}

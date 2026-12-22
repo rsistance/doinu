@@ -1,6 +1,7 @@
 # Itsasargi, track 2. Dusty swung downtempo in F minor.
-# The motif (lead) is stated in `first`, thinned in `climb`, ornamented in `glow`,
-# and left as a fragment in `ebb`. The arp drifts in and out by level and filter sweeps.
+# The motif (lead) is stated in `first`, answered differently in `again`, thinned in
+# `climb`, ornamented in `glow`, and left as a fragment in `ebb`, which settles on Fm9.
+# The arp drifts in and out by level and filter sweeps.
 title Salt Lamp
 bpm 92
 key F minor
@@ -11,6 +12,7 @@ delay time=3/16 feedback=0.45
 inst kick   kick.lofi
 inst snare  snare.lofi  level=-2 reverb=0.15
 inst hat    hat.lofi    level=-3 human=0.4 swing=0.62 pan=0.2
+inst tap    wood        level=-3 human=0.3 pan=-0.4 reverb=0.4
 inst bass   bass.rubber hicut=700
 inst keys   keys.rhodes chorus=0.3 reverb=0.3 pan=-0.15 human=0.2
 inst arp    pluck.synth delay=0.4 reverb=0.35 pan=0.35 gate=0.6
@@ -20,74 +22,97 @@ inst dust   fx.vinyl
 
 prog main   Fm9 | Dbmaj7 | Abmaj7 | Cm7
 prog turn   Bbm9 | Eb9 | Abmaj7 | Dbmaj7 | Bbm9 | Eb9 | Fm9 | Cm7
+prog home   Fm9 | Dbmaj7 | Abmaj7 | Cm7 | Fm9 | Dbmaj7 | Cm7 | Fm9
 
 # --- drums ---------------------------------------------------------------------
 pattern beat
-  kick   x... ...o ..x. ....
-  snare  .... x>12... .... x>12..o
-  hat    x.o. x.ox x.o. x.x?50.
+  kick   x . . .  . . . o  . . x .  . . o/4 .
+  snare  . . . .  x>12 . . o?40  . . . .  x>12 . . o/2
+  hat    x . o .  x . o x?40  x . o .  x . o?50 .
+
+# the same beat with a sparse wooden figure every other bar
+pattern beatopen from beat
+  tap    o(3,8) | . . . .  . . . .
+
+pattern beatglow from beatopen
+  hat    x . o .  x . o x?60  x . o .  X . o x/4
+
+pattern beatease from beat
+  hat    x . . .  o . x .  . . o .  x . o?40 .
 
 pattern lightbeat
-  kick   x... .... ..x. ....
-  hat    ..o. x.o. ..o. x.o?60.
+  kick   x . . .  . . . .  . . x .  . . . .
+  hat    . . o .  x . o .  . . o .  x . o?60 .
 
 pattern fill
-  snare  .... .... ..o. x.oo
+  snare  . . . .  . . . .  . . o .  x:64 . o o:66
 
 # --- low end and beds ----------------------------------------------------------
 pattern sub
-  bass   @1 _ _ .  . . @1 .  . . . .  @3 . @1 .
+  bass   @1! _ _ .  . . @1:68 .  . . . .  @3 . @1:64 . | @1 _ _ .  . . @1:68 .  . . . .  . . . . | @1 _ _ .  . . @1:70 .  . . . .  @3 . @1:66 . | @1 _ _ .  . . @1:70 .  . . . .  @3:76 . . .  vel=78>92
 
 pattern subsoft
-  bass   @1 _ _ _  _ _ . .
+  bass   @1 _ _ _  _ _ . . | @1 _ _ _  _ _ _ .  vel=72>84
 
 pattern chords
-  keys   @ _ _ _  _ . . @  _ _ . .  . . @ .
+  keys   @ _ _ _  _ . . @:62  _ _ . .  . . @:54 . | @ _ _ _  _ . . @:60  _ _ _ .  . . . .  vel=84>72 strum=0.5
 
 pattern chordslow
-  keys   @ _ _ _  _ _ . .  . . @ _  _ . . .
+  keys   @ _ _ _  _ _ . .  . . @:58 _  _ . . . | @ _ _ _  _ _ _ _  . . . .  . . . .  vel=80>66 strum=0.8
 
 pattern bed
-  pad    @ _ _ _
+  pad    @ _ _ _ | @ _ _ _ | @ _ _ _ | @ _ _ _  vel=68>86
 
 pattern hiss
   dust   1 _ _ _
 
 # --- arpeggio ------------------------------------------------------------------
 pattern drift
-  arp    @1 . @3 @4  . @2' . @3  @1' . @4 .  @3 . @2 .
+  arp    x . x x  . x . .  x . x .  x . . . | x . x x  . x . .  x . x?70 .  x . . .  arp=updown vel=58>84
+
+pattern driftglow from drift
+  arp    x . x x  . x . .  x . x .  x . . . | x . x x  . x . .  x . x?70 .  x . . .  arp=updown octaves=2 vel=62>90
 
 pattern driftthin
-  arp    @1 . @3 .  . @2'?60 . .  @1' . @4?70 .  @3 . . .
+  arp    x . x .  . x?60 . .  x . x?70 .  x . . . | x . x .  . x?60 . .  x . . .  . . . .  arp=up vel=78>56
 
 # --- the motif and its returns ---------------------------------------------------
 pattern first
-  lead   5 _ 7 1'  _ . 3 .   | 3' _ _ 1'  _ . . .  | 5 _ 7 2'  _ . 7 .   | 7 _ _ 5  _ . . .
-  lead   5 _ 7 1'  _ . 3' .  | 5' _ 3' 1'  _ . . . | 2' _ 7 5  _ . 7 .   | 7 _ 5 _  _ . . .
+  lead   5 _ 7:62 1'  _ . 2':60 . | 3' _ _ 1'  _ . . . | 5 _ 7:64 2'  _ . 1':62 . | 7 _ _ 5  _ . . . | 5 _ 7:70 1'  _ . 3':76 . | 5'! _ 4':74 3'  _ . 1':70 . | 2' _ 1':70 7  _ . 5:66 . | 7:74 _ _ 5:64  _ . . .  vel=68>92
 
-pattern climb
-  lead   5 _ 7 1'  _ . . .   | . . . .  . . . .    | 5 _ 7 2'  _ . . .   | . . . .  . . . .
-  lead   5 _ 7 1'  _ . 3' .  | 5' _ 3' 1'  _ . . . | 2' _ 7 5  _ . 7 .   | 7 _ 5 _  _ . . .
+# the reply: more air, and the phrases fall to different notes
+pattern again from first
+  lead   5 _ 7:64 1'  _ . . . | 3' _ 2':64 1'  _ . . . | 5 _ 7:66 2'  _ . 3':70 . | 2' _ 7:68 5  _ . . . | 5 _ 7:72 1'  _ . 3':76 . | 5'! _ _ 3'  _ . 1':68 . | 2' _ . 7:76  _ . . . | 5:66 _ _ _  . . . .  vel=72>94
 
-pattern glow
-  lead   5 _ 7 1'  _ 3' 1' . | 3' _ _ 1'  _ . 5 .  | 5 _ 7 2'  _ 3' 2' . | 7 _ _ 5  _ . . .
-  lead   5' _ 3' 1'  _ . 3' . | 5' _ 3' 1'  _ . . . | 2' _ 7 5  _ 7 2' .  | 7 _ 5 _  _ _ . .
+# only the head of the motif, then a rising last bar into the glow
+pattern climb from first
+  lead   5 _ 7:54 1'  _ . . . | . . . .  . . . . | 5 _ 7:58 2'  _ . . . | . . . .  . . . . | 5 _ 7:66 1'  _ . 3':74 . | 5'! _ 4':74 3'  _ . . . | 2' _ 1':72 7  _ . . . | 7 _ 1':74 2'  _ . . .  vel=58>94
+
+# the /2 notes are ornaments that appear only the second time round
+pattern glow from first
+  lead   5 _ 7:68 1'  _ 2':66/2 1':62/2 . | 3' _ _ 1'  _ . . . | 5 _ 7:70 2'  _ 3':70 2':64 . | 7 _ _ 5  _ . . . | 5' _ 4':76 3'  _ . 4':72/2 . | 5'! _ 3':80 1'  _ . . . | 2' _ 1':74 7  _ . 1':66/2 . | 2':80 _ 7:70 5:66  _ _ . .  vel=76>100
 
 pattern away
-  lead   6 _ . 4  _ . 1' .   | 7 _ 2' _  _ . . .   | 5 _ . 3  _ . 7 .    | 6 _ _ _  . . 3 .
-  lead   4 _ 6 1'  _ . 6 .   | 7 _ 2' 4'  _ . . .  | 3' _ 1' 5  _ . 7 .  | 5 _ _ _  _ . . .
+  lead   6 _ 5:62 4  _ . 6:66 . | 7 _ 1':68 2'  _ . . . | 7 _ 6:64 5  _ . . . | 6 _ _ _  _ . . . | 4 _ 6:70 1'  _ . 7:68 . | 2' _ 3':78 4'!  _ . . . | 3' _ 2':72 1'  _ . 7:66 . | 5:68 _ _ _  _ . . .  vel=70>92
 
-pattern ebb
-  lead   5 _ 7 1'  _ . . .   | . . . .  . . . .    | 5 _ 7 2'  _ . . .   | 7 _ _ 5  _ _ . .
+pattern settle from away
+  lead   6 _ 5:64 4  _ . . . | 7 _ _ 2'  _ . . . | 7 _ 6:62 5  _ . . . | 6 _ _ _  . . . . | 4 _ 6:62 1'  _ . . . | 2'! _ 1':62 7  _ . . . | 1' _ 7:58 5  _ . . . | 5 _ _ _  . . . .  vel=86>60
+
+pattern ebb from first
+  lead   5 _ 7:64 1'  _ . . . | . . . .  . . . . | 5 _ 7:62 2'!  _ . . . | 7 _ _ 5  _ _ . . | . . . .  . . . . | 3' _ 2':58 1'  _ . . . | 2' _ _ 7  _ . . . | 1' _ _ _  _ _ _ _  vel=82>58
+
+# one low root under the final chord
+pattern homeward
+  bass   @1:70 _ _ _
 
 song
   beam:    hiss bed chordslow prog=main x2 keys.hicut=500>3000 pad.level=-8>0
   shore:   hiss bed chordslow lightbeat subsoft driftthin prog=main x2 arp.level=-14>-3 arp.hicut=900>4000 bass.level=-6>0
   first:   hiss bed chords beat sub first prog=main pad.hicut=2500
-  inland:  hiss bed chords beat sub drift away prog=turn arp.hicut=1200>6000 arp.level=-6>-1 end=fill
-  again:   hiss bed chords beat sub driftthin first prog=main arp.level=-2>-12 pad.hicut=2500>5000
+  inland:  hiss bed chords beatopen sub drift away prog=turn arp.hicut=1200>6000 arp.level=-6>-1 end=fill
+  again:   hiss bed chords beat sub driftthin again prog=main arp.level=-2>-12 pad.hicut=2500>5000
   hush:    hiss bed chordslow subsoft drift prog=turn pad.hicut=4000>700 arp.delay=0.4>0.8 arp.level=-4 keys.level=-3 bass.level=-4
   climb:   hiss bed chordslow lightbeat sub climb drift prog=main keys.hicut=600>6000 pad.hicut=700>5000 arp.level=-16>-4 end=fill
-  glow:    hiss bed chords beat sub drift glow prog=main x2 arp.hicut=3000>9000 lead.level=2>3
-  leeward: hiss bed chords beat sub driftthin away prog=turn arp.level=-3>-10 lead.level=1 hat.level=-3>-8 pad.hicut=5000>2500
-  ebb:     hiss bed chordslow driftthin ebb prog=main x2 pad.level=0>-14 keys.level=0>-12 keys.hicut=4000>600 arp.level=-8>-24 lead.reverb=0.4>0.9 lead.level=0>-10
+  glow:    hiss bed chords beatglow sub driftglow glow prog=main x2 arp.hicut=3000>9000 lead.level=2>3
+  leeward: hiss bed chords beatease sub driftthin settle prog=turn arp.level=-3>-10 lead.level=1 hat.level=-3>-8 pad.hicut=5000>2500
+  ebb:     hiss bed chordslow driftthin ebb prog=home pad.level=0>-12 keys.level=0>-9 keys.hicut=4000>800 arp.level=-8>-24 lead.reverb=0.4>0.9 lead.level=0>-7 end=homeward

@@ -287,7 +287,34 @@ pub(super) fn draw(app: &App, f: &mut Frame, hits: &mut Vec<Hit>) {
     match app.view {
         View::Notes => notes(app, &mut p, body, &rows),
         View::Mixer => mixer(app, &mut p, body, cols),
-        View::Instrument => instrument(app, &mut p, body),
+        View::Instrument => {
+            // A pitched instrument gets a piano along the foot of its tab.
+            let pitched = app
+                .song
+                .insts
+                .get(app.track)
+                .and_then(|i| sounds::find(&i.sound))
+                .is_some_and(|f| !f.patch.is_unpitched());
+            let keys: u16 = if pitched && body.height >= 17 { 4 } else { 0 };
+            instrument(
+                app,
+                &mut p,
+                rect(body.x, body.y, body.width, body.height - keys),
+            );
+            if keys > 0 {
+                keyboard(
+                    app,
+                    &mut p,
+                    rect(
+                        body.x + 1,
+                        body.y + body.height - keys,
+                        body.width - 2,
+                        keys,
+                    ),
+                    app.track,
+                );
+            }
+        }
         View::Pads => pads(app, &mut p, body),
     }
     // A panel that just appeared wipes in from the left.
@@ -1723,7 +1750,7 @@ fn notes(app: &App, p: &mut Painter, r: Rect, rows: &[SongRow]) {
         p.text(r.x + r.width - 1, ruler_y, "▸", AMBER, PANEL);
     }
 
-    let toolbar_h: u16 = 2;
+    let toolbar_h: u16 = if r.height >= 18 { 3 } else { 2 };
     let body_h = r.height.saturating_sub(2 + toolbar_h);
     let playing_here = app.playing
         && rows
@@ -1754,6 +1781,19 @@ fn notes(app: &App, p: &mut Painter, r: Rect, rows: &[SongRow]) {
 
     let roll_y = r.y + 2 + lane_count as u16 + 1;
     let roll_h = (r.y + r.height).saturating_sub(roll_y + toolbar_h);
+    // With room to spare, a pitched line gets a piano under its roll.
+    let keys_h: u16 = if pitched && roll_h >= 13 { 4 } else { 0 };
+    if keys_h > 0
+        && let Some(track) = current.and_then(|l| song.inst(&l.inst))
+    {
+        keyboard(
+            app,
+            p,
+            rect(r.x + 1, roll_y + roll_h - keys_h, r.width - 2, keys_h),
+            track,
+        );
+    }
+    let roll_h = roll_h - keys_h - u16::from(keys_h > 0);
     if let Some(lane) = current.filter(|_| pitched && roll_h >= 6) {
         piano_roll(
             app,
@@ -2192,6 +2232,16 @@ fn step_toolbar(app: &App, p: &mut Painter, r: Rect, has_lane: bool, track_name:
             Target::AddLane,
         );
     }
+    if r.height >= 3 && has_lane {
+        let y = r.y + 2;
+        let mut x = p.text(r.x + 1, y, "Whole line ", MUTED, BG);
+        for (tool, label) in edit::LaneTool::ALL {
+            if x + label.chars().count() as u16 + 1 > r.x + r.width {
+                break;
+            }
+            x = p.button(x, y, label, TEXT, RAISED, Target::Act(Act::Lane(tool))) + 1;
+        }
+    }
 }
 
 // ── mixer ────────────────────────────────────────────────────────────────
@@ -2473,6 +2523,119 @@ fn instrument(app: &App, p: &mut Painter, r: Rect) {
     }
 }
 
+// ── piano ────────────────────────────────────────────────────────────────
+
+/// A piano keyboard for one instrument. Keys it is sounding light up in
+/// its colour; the notes of the step under the cursor are outlined; dots
+/// mark the notes of the song's key. Every key can be clicked.
+fn keyboard(app: &App, p: &mut Painter, r: Rect, track: usize) {
+    const WHITE_KEYS: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
+    const BLACK_AFTER: [usize; 5] = [0, 1, 3, 4, 5];
+    if r.height < 3 || r.width < 16 {
+        return;
+    }
+    let kw: u16 = if r.width >= 21 * 3 { 3 } else { 2 };
+    let octaves = i32::from((r.width / (7 * kw)).clamp(1, 7));
+    let home = crate::compile::inst_octave(&app.song, track);
+    // Middle of the keyboard on the instrument's own register.
+    let low = (12 * (home + 1) - 12 * ((octaves - 1) / 2)).clamp(0, 120 - 12 * octaves);
+    let width = octaves as u16 * 7 * kw;
+    let x0 = r.x + (r.width - width) / 2;
+    let c = track_color(track);
+    let sounding = app.sounding(track);
+    let marked = app.cursor_notes(track);
+    let key = &app.song.key;
+    let in_key = |pitch: i32| {
+        (1..=key.scale.len() as i32)
+            .any(|d| (key.root + key.degree(d)).rem_euclid(12) == pitch.rem_euclid(12))
+    };
+    let upper = r.height - (r.height / 3).max(1);
+    let ivory: Rgb = (214, 212, 204);
+    p.fill(rect(x0, r.y, width, r.height), ivory);
+    for o in 0..octaves {
+        for (i, semis) in WHITE_KEYS.iter().enumerate() {
+            let pitch = low + 12 * o + semis;
+            let x = x0 + (o as u16 * 7 + i as u16) * kw;
+            let key_rect = rect(x, r.y, kw, r.height);
+            let on = sounding.contains(&pitch);
+            let mut bg = if on { mix(c, WHITE, 0.25) } else { ivory };
+            if p.hovered(key_rect) && !on {
+                bg = mix(bg, c, 0.25);
+            }
+            p.fill(key_rect, bg);
+            for y in r.y..r.y + r.height {
+                p.text(x, y, "▏", (120, 118, 112), bg);
+            }
+            let bottom = r.y + r.height - 1;
+            let label = if on {
+                pc_name(pitch).to_string()
+            } else if *semis == 0 {
+                format!("C{}", pitch / 12 - 1)
+            } else if pitch.rem_euclid(12) == key.root.rem_euclid(12) {
+                "◆".into()
+            } else if in_key(pitch) {
+                "·".into()
+            } else {
+                String::new()
+            };
+            let fg = if on {
+                BLACK
+            } else if *semis == 0 {
+                (90, 88, 84)
+            } else {
+                (150, 110, 40)
+            };
+            let label: String = label.chars().take(usize::from(kw - 1).max(1)).collect();
+            p.bold(
+                x + u16::from(kw > 2 || label.chars().count() < 2),
+                bottom,
+                &label,
+                fg,
+                bg,
+            );
+            if marked.contains(&pitch) && !on && r.height > 1 {
+                p.bold(x + kw / 2, bottom - 1, "▲", AMBER, bg);
+            }
+            p.hit(key_rect, Target::Key(pitch));
+        }
+        // Black keys sit over the joins, above the lower part of the whites.
+        for (i, semis) in BLACK_AFTER.iter().map(|w| (*w, WHITE_KEYS[*w] + 1)) {
+            let pitch = low + 12 * o + semis;
+            let x = x0 + (o as u16 * 7 + i as u16 + 1) * kw - 1;
+            let key_rect = rect(x, r.y, if kw > 2 { 2 } else { 1 }, upper);
+            let on = sounding.contains(&pitch);
+            let mut bg = if on { mix(c, WHITE, 0.1) } else { (16, 16, 22) };
+            if p.hovered(key_rect) && !on {
+                bg = mix(bg, c, 0.45);
+            }
+            p.fill(key_rect, bg);
+            if marked.contains(&pitch) && !on {
+                p.bold(x, r.y + upper - 1, "▲", AMBER, bg);
+            } else if in_key(pitch) && !on {
+                p.text(x, r.y + upper - 1, "·", (150, 110, 40), bg);
+            }
+            p.hit(key_rect, Target::Key(pitch));
+        }
+    }
+    // What is sounding, spelled out beside the keys.
+    let mut names: Vec<i32> = sounding.clone();
+    names.sort_unstable();
+    names.dedup();
+    if !names.is_empty() && x0 > r.x + 9 {
+        let text: Vec<String> = names.iter().map(|n| crate::theory::midi_name(*n)).collect();
+        p.text_in(
+            r.x + 1,
+            r.y,
+            x0 - 1,
+            &text.join(" "),
+            Style::default()
+                .fg(col(c))
+                .bg(col(PANEL))
+                .add_modifier(Modifier::BOLD),
+        );
+    }
+}
+
 // ── pads ─────────────────────────────────────────────────────────────────
 
 fn pads(app: &App, p: &mut Painter, r: Rect) {
@@ -2657,6 +2820,8 @@ fn tip(app: &App, target: &Target) -> Option<String> {
         Target::Tab(View::Notes) => "Write notes for the selected block".into(),
         Target::Tab(View::Mixer) => "Volume, mute and solo for every instrument".into(),
         Target::Tab(View::Pads) => "Sixteen pads, one per instrument: play them with the mouse or the keyboard, and record what you play".into(),
+        Target::Key(pitch) => format!("{}: click to hear it. While you write notes it goes on the selected step", crate::theory::midi_name(*pitch)),
+        Target::Act(Act::Lane(tool)) => tool.tip().into(),
         Target::Pad(_) => "Strike this instrument. With Rec on and the song playing, the hit is written at the nearest step".into(),
         Target::PadRecord => "Write pad hits into the section that is playing (Enter). Undo takes a hit back".into(),
         Target::Tab(View::Instrument) => "The selected instrument's sound and its knobs".into(),

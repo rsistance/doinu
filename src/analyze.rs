@@ -378,6 +378,176 @@ pub fn harmony_report(song: &Song, program: &Program) -> String {
 }
 
 /// Warnings drawn from the measurements of a render.
+/// What a music teacher would say about the notes themselves: how the
+/// melody moves, whether it agrees with the chords, where the parts sit.
+pub fn music_notes(song: &Song, program: &Program) -> Vec<String> {
+    use crate::sounds::Role;
+    let mut notes = Vec::new();
+    let mut flat: Vec<&str> = Vec::new();
+    let rows = song.effective_rows();
+    let bpb = f64::from(song.beats_per_bar);
+    let role = |chan: usize| {
+        song.insts
+            .get(chan)
+            .and_then(|i| sounds::find(&i.sound))
+            .map(|s| s.role)
+    };
+    for (chan, inst) in song.insts.iter().enumerate() {
+        let Some(role) = role(chan) else { continue };
+        let name = &inst.name;
+        // Every note of this instrument, section by section.
+        let per_row: Vec<Vec<&crate::engine::Event>> = program
+            .rows
+            .iter()
+            .map(|row| {
+                row.events
+                    .iter()
+                    .filter(|e| usize::from(e.chan) == chan)
+                    .collect()
+            })
+            .collect();
+        let total: usize = per_row.iter().map(Vec::len).sum();
+        if total == 0 {
+            continue;
+        }
+        if matches!(role, Role::Lead | Role::Pluck | Role::Bell) {
+            let (mut strong, mut agree) = (0, 0);
+            let mut chordal = 0;
+            let (mut leaps, mut recovered, mut moves, mut steps) = (0, 0, 0, 0);
+            let (mut low, mut high) = (127.0f32, 0.0f32);
+            let mut vels = BTreeSet::new();
+            for (row, events) in rows.iter().zip(&per_row) {
+                let chords = crate::compile::ChordTrack::new(song, row.prog.as_deref());
+                // The top note at each moment is the tune.
+                let mut line: Vec<&crate::engine::Event> = Vec::new();
+                for e in events {
+                    match line.last_mut() {
+                        Some(last) if (last.beat - e.beat).abs() < 1e-3 => {
+                            if e.pitch > last.pitch {
+                                *last = e;
+                            }
+                        }
+                        _ => line.push(e),
+                    }
+                }
+                for e in &line {
+                    low = low.min(e.pitch);
+                    high = high.max(e.pitch);
+                    vels.insert((e.vel * 127.0) as i32);
+                    let chord = chords.at(e.beat);
+                    let pc = (e.pitch as i32).rem_euclid(12);
+                    let fits = chord
+                        .tones
+                        .iter()
+                        .any(|t| (chord.root + t).rem_euclid(12) == pc);
+                    chordal += usize::from(fits);
+                    if (e.beat.rem_euclid(bpb) % 2.0) < 0.05 {
+                        strong += 1;
+                        agree += usize::from(fits);
+                    }
+                }
+                for w in line.windows(3) {
+                    let (a, b) = (
+                        (w[1].pitch - w[0].pitch) as i32,
+                        (w[2].pitch - w[1].pitch) as i32,
+                    );
+                    moves += 1;
+                    if a.abs() <= 2 {
+                        steps += 1;
+                    }
+                    if a.abs() >= 7 {
+                        leaps += 1;
+                        if b != 0 && b.signum() != a.signum() && b.abs() <= 4 {
+                            recovered += 1;
+                        }
+                    }
+                }
+            }
+            if strong >= 8 && agree * 100 < strong * 45 {
+                notes.push(format!(
+                    "`{name}`: only {agree} of its {strong} notes on strong beats belong to the chord under them, so the tune fights the harmony: land beats 1 and 3 on `@1`, `@2` or `@3` and keep the other notes for the way between"
+                ));
+            }
+            // A part made of chord tones is an arpeggio: jumping is its job.
+            let tune = chordal * 100 < total * 75;
+            if tune && leaps >= 4 && recovered * 100 < leaps * 35 {
+                notes.push(format!(
+                    "`{name}`: {leaps} leaps of a fifth or more and only {recovered} followed by a step back: after a jump, move one or two scale steps the other way so the line sings"
+                ));
+            }
+            if tune && moves >= 16 && steps * 100 < moves * 25 {
+                notes.push(format!(
+                    "`{name}`: {}% of its moves are by step; a melody that mostly jumps sounds like an arpeggio — join the chord tones with neighbouring scale degrees",
+                    steps * 100 / moves
+                ));
+            }
+            if total >= 16 && high - low <= 4.0 {
+                notes.push(format!("`{name}` stays within {} semitones: let the tune reach a high point once, near two thirds of the way through", (high - low) as i32));
+            }
+            if high - low > 26.0 {
+                notes.push(format!("`{name}` covers {} semitones: more than two octaves is hard to follow as one voice", (high - low) as i32));
+            }
+            if total >= 24 && vels.len() == 1 {
+                flat.push(name);
+            }
+        }
+        if matches!(role, Role::Pad | Role::Keys) {
+            let all = per_row.iter().flatten();
+            let deep = all.clone().filter(|e| e.pitch < 45.0).count();
+            if deep * 100 > total * 30 {
+                notes.push(format!(
+                    "`{name}`: {}% of its notes are below A2, where the bass lives: raise it with `oct=` so the low end stays clear",
+                    deep * 100 / total
+                ));
+            }
+        }
+        if matches!(role, Role::Snare | Role::Hat) {
+            // Does any bar of this drum differ from the others?
+            let mut shapes = BTreeSet::new();
+            let mut bars = 0usize;
+            for (row, events) in program.rows.iter().zip(&per_row) {
+                if events.is_empty() {
+                    continue;
+                }
+                let n = (row.beats / bpb).round() as usize;
+                bars += n;
+                for bar in 0..n {
+                    let mut shape = 0u32;
+                    for e in events.iter().filter(|e| (e.beat / bpb) as usize == bar) {
+                        shape |= 1 << ((e.beat.rem_euclid(bpb) / bpb * 16.0).round() as u32 % 16);
+                    }
+                    shapes.insert(shape);
+                }
+            }
+            if bars >= 24 && shapes.len() == 1 {
+                notes.push(format!(
+                    "`{name}` plays the same bar {bars} times: add a fill that comes round (`x/4` sounds on every fourth pass), a ghost note with `?40`, or an `end=` pattern before a new section"
+                ));
+            }
+        }
+    }
+    if !flat.is_empty() {
+        notes.push(format!(
+            "every note of `{}` is equally loud: shape phrases with `vel=70>110` on a lane (a swell across its bars), `!` on the note a phrase aims at and `:60` on passing notes",
+            flat.join("`, `")
+        ));
+    }
+    // Does it come home?
+    if let (Some(row), Some(last)) = (rows.last(), program.rows.last()) {
+        if row.prog.is_some() && rows.len() >= 4 {
+            let chords = crate::compile::ChordTrack::new(song, row.prog.as_deref());
+            let end = chords.at(last.beats - 0.01);
+            if end.root.rem_euclid(12) != song.key.root.rem_euclid(12) {
+                notes.push(format!(
+                    "the song stops on {}, away from home: give the last section a progression that ends on the tonic, or a final bar holding `@` over `i`/`I`",
+                    end.symbol
+                ));
+            }
+        }
+    }
+    notes
+}
+
 /// What a producer would say about the shape of the song, as opposed to
 /// its mistakes: advice for one more pass, not faults.
 pub fn craft_notes(song: &Song, r: &Rendered) -> Vec<String> {

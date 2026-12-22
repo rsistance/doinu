@@ -30,60 +30,64 @@ pattern breath
   wind   1 _ _ _ | _ _ _ _ | _ _ _ _ | _ _ . .
 
 pattern glow
-  halo   . . @3 _ | _ _ _ . | . . @1' _ | _ _ _ .
-  halo   . . @2 _ | _ _ _ . | . . @3 _  | _ @1' _ .
+  halo   . . @3 _ | _ _ _ . | . . @1' _ | _ _ _ . | . . @2 _ | _ _ _ . | . . @3 _ | _ @1' _ . vel=66>92
 
 pattern floor
-  deep   @1 _ _ .
+  deep   @1 _ _ . | @1 _ _ . | @1 _ _ . | @1 _ _ . vel=82>98
 
 # --- the lullaby ---------------------------------------------------------------
-# first time: only half the phrase, with long gaps
+# first time: only half the phrase; a rolled harp chord breathes in the gaps
 pattern tune_few
-  keys   3 . 5 . 3 _ . .   | . . . . . . . .     | 6 . 1' . 6 _ . .  | . . . . . . . .
-  keys   3 . 5 . 3 _ . .   | . . . . . . . .     | 1' . 6 . 4 _ . .  | 2 _ _ _ . . . .
+  keys   3 . 5:60 . 3 _ . . | . . . . . . . . | 6 . 1'! . 6 _ . . | . . . . . . . . | 3 . 5:62 . 3 _ . . | . . . . . . . . | 1'! . 6:64 . 4 _ . . | 2:58 _ _ _ . . . . vel=62>78
+  harp   . . . . | . . . . | . . . . | . . @ _ | . . . . | . . . . | . . . . | . . @ _ vel=52>64 strum=0.5
 
-pattern tune
-  keys   3 . 5 . 3 _ . .   | 3 . 5 . 1' _ _ .    | 6 . 1' . 6 _ . .  | 5 . 3 . 2 _ _ .
-  keys   3 . 5 . 3 _ . .   | 5 . 7 . 2' _ _ .    | 1' . 6 . 4 . 6 .  | 2 _ _ _ . . . .
+# the whole phrase, leaning on the high note of bar six
+pattern tune from tune_few
+  keys   3 . 5:62 . 3 _ . . | 3 . 5:64 . 1' _ _ . | 6 . 1' . 6 _ . . | 5 . 3:62 . 2 _ _ . | 3 . 5:66 . 3 _ . . | 5 . 7:70 . 2'! _ _ . | 1' . 6:68 . 4 . 6:62 . | 2:60 _ _ _ . . . . vel=66>88
+
+# the same phrase again; small passing notes appear only the second time round
+pattern tune_tide from tune
+  keys   3 . 5:64 . 3 _ . 2/2 | 3 . 5:66 . 1' _ _ 7/2 | 6 . 1' . 6 _ . . | 5 . 3:64 . 2 _ _ . | 3 . 5:68 . 3 _ . . | 5 . 7:72 . 2'! _ _ . | 1' . 6:70 . 4 . 3:62 . | 2:60 _ _ _ . . . . vel=70>92
 
 pattern tune_turn
-  keys   6 . 1' . 3' _ _ . | . . . . 1' . 6 .    | 5 . 1' . 3' _ _ . | . . . . 7 . 5 .
-  keys   4 . 6 . 1' _ _ .  | . . 6 . 4 _ . .     | 5 . 1' . 2' _ _ _ | 7 _ _ _ . . . .
+  keys   6 . 1':66 . 3'! _ _ . | . . . . 1' . 6:60 . | 5 . 1':68 . 3' _ _ . | . . . . 1' . 5:60 . | 4 . 6:68 . 1' _ _ . | . . 6:64 . 4 _ . . | 5 . 1':74 . 2'! _ _ _ | 7:70 _ _ _ . . . . vel=68>90
 
-pattern tune_high
-  keys   3 . 5 . 3 . 5 7   | 1' _ . 7 5 _ _ .    | 6 . 1' . 6 . 1' 3' | 2' _ . 7 5 _ _ .
-  keys   3' . 5' . 3' _ . . | 2' . 7 . 5 _ _ .   | 1' . 6 . 4 . 6 .  | 5 _ . . 2 _ _ _
+# the phrase opened upward, aiming at the one highest note
+pattern tune_high from tune_tide
+  keys   3 . 5:68 . 3 . 5:66 7:70 | 1' _ . 7:66 5 _ _ . | 6 . 1':72 . 6 . 1':70 3':76 | 2' _ . 7:68 5 _ _ . | 3' . 5'! . 3' _ . . | 2' . 7:74 . 5 _ _ . | 1' . 6:70 . 4 . 6:66 . | 5:72 _ . . 2:62 _ _ _ vel=76>98
 
 pattern tune_last
-  keys   3 . 5 . 3 _ . .   | 6 . 1' . 6 _ . .    | 3 . 2 . 1 _ _ _   | . . . . . . . .
+  keys   3 . 5:60 . 3 _ . . | 6 . 1'! . 6 _ . . | 3 . 2:54 . 1 _ _ _ | . . . . . . . . vel=74>58
 
 # --- answers -------------------------------------------------------------------
 pattern echo
-  bell   . . . . . . 5 7   | . . . . . . . .     | . . . . . . 3' 1' | . . . . . . . 2'?60
-  bell   . . . . . . 5 7   | . . . . . . . .     | . . . . . . . .   | . . 5 . 1' . 2' _
+  bell   . . . . . . 5:56 7 | . . . . . . . . | . . . . . . 3' 1':58 | . . . . . . . 2'?60 | . . . . . . 5:60 7 | . . . . . . . . | . . . . . . . . | . . 5:62 . 1' . 2'! _ vel=62>80
 
 pattern cradle
-  bell   3 . 5 . 3 _ . .   | . . . . . . . .     | 6 . 1' . 6 _ . .  | . . . . . . . .
-  bell   3 . 5 . 3 _ . .   | . . . . . . 7?60 .  | 1' . 6 . 4 _ . .  | 2 _ _ _ . . . .
+  bell   3 . 5:68 . 3 _ . . | . . . . . . . . | 6 . 1'! . 6 _ . . | . . . . . . . . | 3 . 5:62 . 3 _ . . | . . . . . . 7?60 . | 1' . 6:56 . 4 _ . . | 2:52 _ _ _ . . . . vel=84>58
 
 pattern strings
-  harp   . . . . @1 . @3 . | @2' _ _ _ . . . .
+  harp   . . . . @1 . @3:62 . | @2'! _ _ _ . . . . vel=58>80
 
 pattern strings_up
-  harp   @1 . @3 . @2' . @3' . | @1' _ _ _ . . @3?60 .
+  harp   @1 . @3:62 . @2' . @3'! . | @1' _ _ _ . . @3?40 . vel=62>78
+
+# one last rolled chord, at home
+pattern home
+  harp   @G:56 _ _ _ strum=0.7
 
 # --- a faint half-time pulse -----------------------------------------------------
 pattern pulse
   kick   x... .... ..o. ....
-  rim    .... .... x... ....
-  shk    ..o. ..o. ..o. .o?50 ..
+  rim    .... .... x... ...o/4
+  shk    ..o. ..o. ..o. .o?40 .o/4
 
 song
   beacon:  wash breath prog=still x2 bed.hicut=300>1600 bed.level=-10>-2
   first:   wash breath floor tune_few prog=main bed.hicut=1600>4000 deep.level=-14>-4
   lull:    wash glow floor tune prog=main bed.hicut=4000>9000 halo.level=-14>-3
-  tide:    wash glow floor tune echo pulse prog=main x2 kick.level=-12>-3 rim.level=-18>-8 shk.level=-20>-10
+  tide:    wash glow floor tune_tide echo pulse prog=main x2 kick.level=-12>-3 rim.level=-18>-8 shk.level=-20>-10
   turn:    wash glow floor tune_turn strings breath prog=turn bed.hicut=9000>3000 keys.reverb=0.5>0.7
   peak:    wash glow floor tune_high echo strings_up pulse prog=main bed.hicut=3000>12000 halo.level=-3>0
   ebb:     wash glow floor cradle breath prog=main bed.hicut=9000>2500 halo.level=-3>-14 deep.level=-4>-10 bell.reverb=0.6>0.85
-  light:   wash breath tune_last prog=still x2 bed.hicut=2500>500 bed.level=0>-30 bed.reverb=0.3>1 keys.level=0>-24 keys.reverb=0.6>1 wind.level=-4>-30
+  light:   wash breath tune_last prog=still x2 end=home bed.hicut=2500>500 bed.level=0>-30 bed.reverb=0.3>1 keys.level=0>-24 keys.reverb=0.6>1 wind.level=-4>-30
