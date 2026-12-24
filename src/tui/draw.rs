@@ -6,7 +6,9 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
-use super::{Act, App, Hit, Overlay, RollPitch, StepField, Target, View, edit};
+use ratatui::crossterm::event::KeyCode;
+
+use super::{Act, App, Hit, Overlay, RollPitch, StepField, Target, View, edit, press};
 use crate::model::Pitch;
 use crate::model::{Cell, Lane, Severity, SongRow, Step};
 use crate::sounds::{self, Role};
@@ -228,6 +230,10 @@ pub(super) fn draw(app: &App, f: &mut Frame, hits: &mut Vec<Hit>) {
     if let Some((_, since)) = app.viz {
         p.hit(area, Target::Viz);
         super::viz::draw(app, p.buf, area, since.elapsed().as_secs_f32());
+        let recent = since.elapsed().min(app.hover_at.elapsed());
+        if recent.as_secs_f32() < 4.0 {
+            viz_bar(app, &mut p, area);
+        }
         return;
     }
     let header = rect(0, 0, area.width, 4);
@@ -389,22 +395,132 @@ pub(super) fn draw(app: &App, f: &mut Frame, hits: &mut Vec<Hit>) {
     {
         ask_box(app, &mut p, area, prompt);
     } else if let Some(prompt) = &app.prompt {
-        let w = 60.min(area.width - 4);
-        let r = rect((area.width - w) / 2, area.height / 2 - 2, w, 4);
-        p.fill(r, RAISED);
-        p.fill(rect(r.x, r.y, r.width, 1), AMBER);
-        p.bold(r.x + 2, r.y, &prompt.label, BLACK, AMBER);
-        let x = p.text(r.x + 2, r.y + 2, &prompt.text, WHITE, RAISED);
-        if p.t.fract() < 0.5 {
-            p.text(x, r.y + 2, "▌", AMBER, RAISED);
-        }
-        p.text(
-            r.x + 2,
-            r.y + 3,
-            "enter to confirm · esc to cancel",
-            MUTED,
-            RAISED,
+        text_box(app, &mut p, area, prompt);
+    }
+}
+
+/// A line to type into, with what a mouse needs to finish it.
+fn text_box(app: &App, p: &mut Painter, area: Rect, prompt: &super::Prompt) {
+    let motion = match prompt.kind {
+        super::PromptKind::Motion(knob) => Some(knob),
+        _ => None,
+    };
+    let w = 66.min(area.width - 4);
+    let h = if motion.is_some() { 9 } else { 6 };
+    let r = rect(
+        (area.width - w) / 2,
+        (area.height / 2).saturating_sub(h / 2),
+        w,
+        h,
+    );
+    p.hit(area, Target::Overlay);
+    p.hit(r, Target::Inert);
+    p.fill(r, RAISED);
+    p.fill(rect(r.x, r.y, r.width, 1), AMBER);
+    p.bold(r.x + 2, r.y, &prompt.label, BLACK, AMBER);
+    let field = rect(r.x + 2, r.y + 2, r.width - 4, 1);
+    p.fill(field, BG);
+    // The end of a long line is where the typing happens.
+    let room = usize::from(field.width) - 2;
+    let skip = prompt.text.chars().count().saturating_sub(room);
+    let shown: String = prompt.text.chars().skip(skip).collect();
+    let x = p.text(field.x, field.y, &shown, WHITE, BG);
+    if p.t.fract() < 0.5 {
+        p.text(x, field.y, "▌", AMBER, BG);
+    }
+    if let Some(knob) = motion {
+        motion_ideas(app, p, rect(r.x + 2, r.y + 4, r.width - 4, 2), knob, prompt);
+    }
+    let y = r.y + r.height - 2;
+    let x = p.button(r.x + 2, y, " OK ⏎ ", BLACK, GREEN, press(KeyCode::Enter)) + 1;
+    let x = p.button(x, y, " Cancel ", TEXT, LINE, press(KeyCode::Esc)) + 1;
+    if !prompt.text.is_empty() {
+        p.button(
+            x,
+            y,
+            " Clear ",
+            TEXT,
+            LINE,
+            Target::PromptText(String::new()),
         );
+    }
+}
+
+/// Ways to move a knob, and how fast, to click instead of typing.
+fn motion_ideas(app: &App, p: &mut Painter, r: Rect, knob: &str, prompt: &super::Prompt) {
+    let (path, curve) = prompt
+        .text
+        .split_once(':')
+        .unwrap_or((&prompt.text, "line"));
+    if let Some((_, now, min, max, _)) = app.knobs().into_iter().find(|k| k.0 == knob) {
+        // A filter at 0 is out of the way: sweep what can be heard instead.
+        let filter = matches!(knob, "locut" | "hicut");
+        let (low, high) = if filter {
+            (200.0, 12_000.0)
+        } else {
+            (min, max)
+        };
+        let n = |v: f32| write::number(v);
+        let here = if filter && now <= 0.0 { high } else { now };
+        let mut x = p.text(r.x, r.y, "go  ", MUTED, RAISED);
+        for (label, from, to) in [
+            (" ↗ up ", here, high),
+            (" ↘ down ", here, low),
+            (" ↗ from the bottom ", low, here),
+            (" ↘ from the top ", high, here),
+        ] {
+            if x + label.chars().count() as u16 > r.x + r.width || n(from) == n(to) {
+                continue;
+            }
+            let text = format!("{}>{}:{curve}", n(from), n(to));
+            x = p.button(x, r.y, label, TEXT, LINE, Target::PromptText(text)) + 1;
+        }
+    }
+    let mut x = p.text(r.x, r.y + 1, "as  ", MUTED, RAISED);
+    for (_, name) in crate::model::Curve::ALL {
+        let (fg, bg) = if curve.trim() == name {
+            (BLACK, AMBER)
+        } else {
+            (TEXT, LINE)
+        };
+        let text = Target::PromptText(format!("{path}:{name}"));
+        x = p.button(x, r.y + 1, &format!(" {name} "), fg, bg, text) + 1;
+    }
+}
+
+/// The visuals' own buttons, along the bottom while the pointer moves.
+fn viz_bar(app: &App, p: &mut Painter, area: Rect) {
+    const DARK: Rgb = (18, 18, 24);
+    let y = area.y + area.height - 1;
+    p.fill(rect(area.x, y, area.width, 1), DARK);
+    let (shown, auto) = {
+        let st = app.viz_state.borrow();
+        (st.shown(), st.auto)
+    };
+    let key = |c| press(KeyCode::Char(c));
+    let mut x = p.button(area.x, y, " ✕ Back ", WHITE, LINE, press(KeyCode::Esc)) + 1;
+    let play = if app.playing {
+        " ■ Stop "
+    } else {
+        " ▶ Play "
+    };
+    x = p.button(x, y, play, WHITE, LINE, key(' ')) + 1;
+    let (fg, bg) = if auto { (BLACK, AMBER) } else { (TEXT, LINE) };
+    x = p.button(x, y, " Wander ", fg, bg, key('a')) + 1;
+    x = p.button(x, y, " ◂ ", TEXT, LINE, press(KeyCode::Left));
+    x = p.button(x, y, " ▸ ", TEXT, LINE, press(KeyCode::Right)) + 1;
+    for (i, name) in super::viz::SCENES.iter().enumerate() {
+        // Names where they fit, else only the one showing.
+        let roomy = area.width >= 130;
+        if !roomy && i != shown {
+            continue;
+        }
+        let (fg, bg) = if i == shown {
+            (BLACK, AMBER)
+        } else {
+            (TEXT, DARK)
+        };
+        x = p.button(x, y, &format!(" {name} "), fg, bg, Target::VizScene(i));
     }
 }
 
@@ -445,17 +561,18 @@ fn ask_box(app: &App, p: &mut Painter, area: Rect, prompt: &super::Prompt) {
     let w = 78.min(area.width - 4);
     let h = 17.min(area.height - 2);
     let r = rect((area.width - w) / 2, (area.height - h) / 2, w, h);
+    p.hit(area, Target::Overlay);
     p.fill(r, RAISED);
-    p.hit(r, Target::Overlay);
+    p.hit(r, Target::Inert);
     p.fill(rect(r.x, r.y, r.width, 1), VIOLET);
     p.bold(r.x + 2, r.y, "✦ Ask Claude", WHITE, VIOLET);
-    let hint = "esc closes ";
-    p.text(
-        r.x + r.width - hint.len() as u16 - 1,
+    p.button(
+        r.x + r.width - 4,
         r.y,
-        hint,
-        (225, 210, 255),
+        " ✕ ",
+        WHITE,
         VIOLET,
+        press(KeyCode::Esc),
     );
 
     let x0 = r.x + 2;
@@ -628,31 +745,38 @@ fn top_bar(app: &App, p: &mut Painter, r: Rect) {
     } else {
         &app.song.title
     };
+    let title_x = x + 2;
     x = p.text_in(
-        x + 2,
+        title_x,
         0,
-        r.width.saturating_sub(56),
+        r.width.saturating_sub(60),
         title,
         Style::default()
             .fg(col(WHITE))
             .bg(col(bg))
             .add_modifier(Modifier::BOLD),
     );
+    p.hit(
+        rect(title_x, 0, x.saturating_sub(title_x), 1),
+        Target::Title,
+    );
     let file = app
         .path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if x + file.chars().count() as u16 + 4 < r.width.saturating_sub(56) {
+    if x + file.chars().count() as u16 + 4 < r.width.saturating_sub(60) {
+        let from = x + 1;
         x = p.text_in(
-            x + 1,
+            from,
             0,
-            r.width.saturating_sub(56),
+            r.width.saturating_sub(60),
             &format!("· {file}"),
             Style::default().fg(col(MUTED)).bg(col(bg)),
         );
+        p.hit(rect(from, 0, x - from, 1), Target::Open);
     }
-    if app.dirty && x + 13 < r.width.saturating_sub(56) {
+    if app.dirty && x + 13 < r.width.saturating_sub(60) {
         p.text(x + 1, 0, "· not saved", AMBER, bg);
     }
     let wide = r.width >= 104;
@@ -672,7 +796,7 @@ fn top_bar(app: &App, p: &mut Painter, r: Rect) {
     } else {
         ""
     };
-    let used = ask.chars().count() + export.chars().count() + visuals.chars().count() + 35;
+    let used = ask.chars().count() + export.chars().count() + visuals.chars().count() + 49;
     let mut rx = r.width.saturating_sub(used as u16 + 1);
     // The ask button breathes; while Claude works a light runs across it.
     let glow = 0.5 + 0.5 * (p.t * 2.2).sin();
@@ -723,8 +847,15 @@ fn top_bar(app: &App, p: &mut Painter, r: Rect) {
     };
     rx = p.button(rx, 0, "  Open  ", TEXT, LINE, Target::Open) + 1;
     rx = p.button(rx, 0, "  Save  ", sfg, sbg, Target::Save) + 1;
-    rx = p.button(rx, 0, "  Undo  ", TEXT, LINE, Target::Undo) + 1;
-    p.button(rx, 0, "  Help ?  ", BLACK, GREEN, Target::Help);
+    rx = p.button(rx, 0, " Undo ", TEXT, LINE, Target::Undo);
+    let redo = Target::Press {
+        code: KeyCode::Char('y'),
+        ctrl: true,
+        edit: false,
+    };
+    rx = p.button(rx, 0, " ↷ ", TEXT, LINE, redo) + 1;
+    rx = p.button(rx, 0, "  Help ?  ", BLACK, GREEN, Target::Help) + 1;
+    p.button(rx, 0, " ✕ ", TEXT, LINE, press(KeyCode::Char('q')));
 
     // Transport and the song's settings.
     let y = r.y + 1;
@@ -1168,7 +1299,8 @@ fn selection_bar(app: &App, p: &mut Painter, r: Rect, rows: &[SongRow]) {
     let mut x = r.x + 1;
     if let Some(row) = rows.get(app.row) {
         x = p.text(x, r.y, "Section ", MUTED, BG);
-        x = p.bold(x, r.y, &fit(&row.name, 12), AMBER, BG) + 1;
+        let rename = Target::Act(Act::RenameSection);
+        x = p.button(x, r.y, &fit(&row.name, 12), AMBER, BG, rename) + 1;
         x = p.button(
             x,
             r.y,
@@ -1239,7 +1371,8 @@ fn selection_bar(app: &App, p: &mut Painter, r: Rect, rows: &[SongRow]) {
         if x + 50 < right {
             let c = track_color(app.track);
             x = p.text(x, r.y, "Track ", MUTED, BG);
-            x = p.bold(x, r.y, &fit(&inst.name, 12), c, BG) + 1;
+            let rename = Target::Act(Act::RenameTrack);
+            x = p.button(x, r.y, &fit(&inst.name, 12), c, BG, rename) + 1;
             let off = rows
                 .get(app.row)
                 .is_some_and(|row| row.mutes.contains(&inst.name));
@@ -1411,6 +1544,16 @@ fn browser_panel(app: &App, p: &mut Painter, r: Rect) {
             .bg(col(sbg)),
     );
     p.hit(search, Target::Search);
+    if !app.filter.is_empty() {
+        p.button(
+            search.x + search.width - 3,
+            search.y,
+            " ✕ ",
+            TEXT,
+            LINE,
+            Target::ClearSearch,
+        );
+    }
 
     // Actions on the picked sound.
     let x = r.x + 1;
@@ -1462,6 +1605,9 @@ fn browser_panel(app: &App, p: &mut Painter, r: Rect) {
         // Folders stay shut until clicked: there may be thousands of files.
         own.push(Line::Samples(app.samples.len()));
         for (f, (name, range)) in app.folders.iter().enumerate() {
+            if app.samples_shut {
+                break;
+            }
             own.push(Line::Folder(f, range.len()));
             if app.open_folders.contains(name) {
                 own.extend(range.clone().map(Line::Sample));
@@ -1501,9 +1647,16 @@ fn browser_panel(app: &App, p: &mut Painter, r: Rect) {
                 p.hit(line_rect, Target::BrowserRole(*role));
             }
             Line::Samples(n) => {
-                p.fill(line_rect, PANEL);
-                let x = p.bold(list.x + 1, y, "▾ YOUR SAMPLES", WHITE, PANEL);
-                p.text(x + 1, y, &n.to_string(), MUTED, PANEL);
+                let bg = if p.hovered(line_rect) { RAISED } else { PANEL };
+                p.fill(line_rect, bg);
+                let label = if app.samples_shut {
+                    "▸ YOUR SAMPLES"
+                } else {
+                    "▾ YOUR SAMPLES"
+                };
+                let x = p.bold(list.x + 1, y, label, WHITE, bg);
+                p.text(x + 1, y, &n.to_string(), MUTED, bg);
+                p.hit(line_rect, Target::Samples);
             }
             Line::Folder(f, n) => {
                 let Some((name, _)) = app.folders.get(*f) else {
@@ -1594,6 +1747,10 @@ fn browser_panel(app: &App, p: &mut Painter, r: Rect) {
             let c = if usize::from(j) == at { AMBER } else { RAISED };
             p.text(right, list.y + j, "▐", c, PANEL);
         }
+        p.hit(
+            rect(right, list.y, 1, list.height),
+            Target::BrowserScroll(max_scroll),
+        );
     }
 }
 
@@ -2268,8 +2425,8 @@ fn mixer(app: &App, p: &mut Painter, r: Rect, cols: Cols) {
     p.text(r.x + 1, r.y + 1, "Drag a fader", TEXT, PANEL);
     p.text(r.x + 1, r.y + 2, "up or down,", TEXT, PANEL);
     p.text(r.x + 1, r.y + 3, "or scroll it.", TEXT, PANEL);
-    p.text(r.x + 1, r.y + 5, "Right-click", MUTED, PANEL);
-    p.text(r.x + 1, r.y + 6, "resets to 0.", MUTED, PANEL);
+    p.text(r.x + 1, r.y + 5, "Click twice", MUTED, PANEL);
+    p.text(r.x + 1, r.y + 6, "for 0 dB.", MUTED, PANEL);
     let fader_h = r.height - 3;
     for t in cols.tracks(song.insts.len()) {
         let c = track_color(t);
@@ -2334,6 +2491,8 @@ fn mixer(app: &App, p: &mut Painter, r: Rect, cols: Cols) {
             if level == 0.0 { MUTED } else { TEXT },
             strip_bg,
         );
+        p.hit(rect(x, y, w, 1), Target::Track(t));
+        p.hit(rect(x, y + 1, w, 1), Target::LevelReset(t));
         let (mfg, mbg) = if app.solo.is_none() && app.mutes & (1 << t) != 0 {
             (WHITE, RED)
         } else {
@@ -2505,13 +2664,16 @@ fn knob_columns(
         }
         let y = top + cy as u16;
         let set = inst.opt(name).is_some();
+        let name_at = rect(x, y, 9, 1);
+        let name_bg = if p.hovered(name_at) { RAISED } else { PANEL };
         p.text(
             x,
             y,
             &format!("{name:<9}"),
             if set { WHITE } else { TEXT },
-            PANEL,
+            name_bg,
         );
+        p.hit(name_at, Target::KnobName(name));
         let bar = rect(x + 9, y, slider_w, 1);
         let t = super::knob_place(name, *value, *min, *max);
         let at = (t * f32::from(bar.width - 1)).round() as u16;
@@ -2941,6 +3103,12 @@ fn tip(app: &App, target: &Target) -> Option<String> {
             let help = app.knobs().into_iter().find(|k| k.0 == *name).map(|k| k.4)?;
             format!("{name}: {help}. Drag or scroll; right-click returns it to the sound's own setting")
         }
+        Target::Title => "Rename the song (T)".into(),
+        Target::KnobName(name) => format!("Click to put {name} back to the sound's own value"),
+        Target::LevelReset(_) => "Click to put this fader back to 0 dB".into(),
+        Target::ClearSearch => "Show every sound again".into(),
+        Target::Press { code: KeyCode::Char('q'), .. } => "Quit; unsaved changes are asked about first (Q)".into(),
+        Target::Press { code: KeyCode::Char('y'), ctrl: true, .. } => "Do again what was undone (ctrl-y)".into(),
         Target::DuckBy => "Whose notes push this instrument down. `duck` says how far, `duckrel` how long".into(),
         Target::Tab(View::Strip) => "The selected instrument's equaliser, compressor and ducking".into(),
         Target::Motion(knob) => match app.motion(knob) {
@@ -2973,15 +3141,19 @@ fn tip(app: &App, target: &Target) -> Option<String> {
     })
 }
 
-fn keycaps(p: &mut Painter, mut x: u16, y: u16, right: u16, keys: &[(&str, &str)]) {
-    for (key, what) in keys {
-        let need = (key.chars().count() + what.chars().count() + 5) as u16;
-        if x + need > right {
-            break;
-        }
-        x = p.bold(x, y, &format!(" {key} "), BLACK, MUTED);
-        x = p.text(x + 1, y, what, TEXT, BG) + 2;
-    }
+/// A key as a button, and what it does; both can be clicked.
+fn keycap(p: &mut Painter, x: u16, y: u16, key: &str, what: &str, bg: Rgb, target: Target) -> u16 {
+    let long = (key.chars().count() + what.chars().count() + 3) as u16;
+    let whole = rect(x, y, long, 1);
+    let (cap, ink) = if p.hovered(whole) {
+        (AMBER, WHITE)
+    } else {
+        (MUTED, TEXT)
+    };
+    let end = p.bold(x, y, &format!(" {key} "), BLACK, cap);
+    let end = p.text(end + 1, y, what, ink, bg);
+    p.hit(rect(x, y, end - x, 1), target);
+    end
 }
 
 fn footer_bar(app: &App, p: &mut Painter, r: Rect) {
@@ -3054,37 +3226,62 @@ fn footer_bar(app: &App, p: &mut Painter, r: Rect) {
     };
     let bx = (r.x + r.width).saturating_sub(label.chars().count() as u16);
     p.button(bx, y, &label, fg, bg, Target::Diags);
-    let keys: &[(&str, &str)] = if app.editing && app.view == View::Notes {
-        &[
-            ("1-7", "note"),
-            ("x", "hit"),
-            (".", "silence"),
-            ("_", "hold"),
-            ("@", "chord"),
-            ("+ −", "up/down"),
-            ("←→", "move"),
-            ("Esc", "back to song"),
-            ("Space", "play"),
+    let ch = |c| press(KeyCode::Char(c));
+    let keys: Vec<(&str, &str, Target)> = if app.editing && app.view == View::Notes {
+        vec![
+            ("Esc", "back to song", press(KeyCode::Esc)),
+            ("x", "hit", ch('x')),
+            (".", "silence", ch('.')),
+            ("_", "hold", ch('_')),
+            ("@", "chord", ch('@')),
+            ("+", "up", ch('+')),
+            ("−", "down", ch('-')),
+            ("←", "", press(KeyCode::Left)),
+            ("→", "move", press(KeyCode::Right)),
+            ("1", "", ch('1')),
+            ("2", "", ch('2')),
+            ("3", "", ch('3')),
+            ("4", "", ch('4')),
+            ("5", "", ch('5')),
+            ("6", "", ch('6')),
+            ("7", "note", ch('7')),
+            ("Space", "play", ch(' ')),
+        ]
+    } else if app.view == View::Pads {
+        vec![
+            ("Space", "play", ch(' ')),
+            ("Enter", "arm recording", press(KeyCode::Enter)),
+            ("Esc", "leave the pads", press(KeyCode::Esc)),
+            ("Tab", "next panel", press(KeyCode::Tab)),
         ]
     } else {
-        &[
-            ("Space", "play"),
-            ("←↑↓→", "move"),
-            ("Enter", "edit block"),
-            ("P", "loop section"),
-            ("M", "mute"),
-            ("S", "solo"),
-            ("C", "ask Claude"),
-            ("V", "visuals"),
-            ("Tab", "next panel"),
-            ("Ctrl-S", "save"),
-            ("?", "help"),
+        vec![
+            ("Space", "play", ch(' ')),
+            ("Enter", "edit block", press(KeyCode::Enter)),
+            ("P", "loop section", ch('p')),
+            ("D", "duplicate", ch('d')),
+            ("X", "off here", ch('x')),
+            ("M", "mute", ch('m')),
+            ("S", "solo", ch('s')),
+            ("C", "ask Claude", ch('c')),
+            ("V", "visuals", ch('v')),
+            ("Tab", "next panel", press(KeyCode::Tab)),
+            ("?", "help", ch('?')),
         ]
     };
-    keycaps(p, r.x + 1, y, bx, keys);
+    let mut x = r.x + 1;
+    for (key, what, target) in keys {
+        let need = (key.chars().count() + what.chars().count() + 5) as u16;
+        if x + need > bx {
+            break;
+        }
+        x = keycap(p, x, y, key, what, BG, target);
+        x += if what.is_empty() { 0 } else { 2 };
+    }
 }
 
 fn welcome(p: &mut Painter, area: Rect) {
+    let from = p.hits.len();
     let lines: Vec<(Rgb, String)> = [
         (AMBER, "Make a song in four moves"),
         (TEXT, ""),
@@ -3137,89 +3334,198 @@ fn welcome(p: &mut Painter, area: Rect) {
         area,
         "Welcome to doinu  —  click anywhere to start",
         &lines,
+        &[
+            (" ▶ Play the song ", press(KeyCode::Char(' '))),
+            (" ✦ Ask Claude ", press(KeyCode::Char('c'))),
+            (" All the keys ", press(KeyCode::Char('?'))),
+        ],
     );
+    // Here a click on the text starts too.
+    let mut at = 0..;
+    p.hits
+        .retain(|h| at.next().is_none_or(|i| i < from) || h.target != Target::Inert);
 }
 
+/// Every key there is, each one a button that does it.
 fn help(p: &mut Painter, area: Rect) {
-    let rows: &[(&str, &str)] = &[
-        ("", "ANYWHERE"),
-        ("Space", "play or stop"),
-        ("Tab", "next panel: Notes, Mixer, Instrument, Strip, Pads"),
-        ("L", "loop the section, or play the song through"),
-        ("/", "search the sounds        B  hide the sound list"),
-        ("Ctrl-S  Ctrl-Z  Ctrl-Y", "save, undo, redo"),
-        ("Ctrl-R", "reload the file from disk"),
-        ("C  or  Ctrl-P", "ask Claude to write or change the song"),
-        ("Ctrl-A", "choose the sound card and the MIDI keyboard"),
-        ("Ctrl-E", "export the mix, stems and MIDI for a DAW"),
-        ("V", "full-screen visuals that follow the music"),
-        ("T", "rename the song          Q  quit"),
-        ("", ""),
-        ("", "IN THE SONG GRID"),
-        ("Arrows, Enter", "move; edit the block's notes"),
-        ("P", "loop the selected section"),
-        ("M  S", "mute, solo the instrument"),
-        ("X", "turn the instrument off in this section"),
-        ("D", "duplicate the section    A  add the picked sound"),
-        ("", ""),
-        ("", "WHILE EDITING NOTES  (Esc returns to the grid)"),
-        ("1-7  @", "a scale step; the whole chord"),
-        ("x  X  o", "drum hit: normal, loud, soft"),
-        (".  _", "silence; hold the note before"),
-        ("+ -   ' ,", "one step up or down; an octave up or down"),
-        ("!  ~  c  r", "accent, slide, chance, repeats"),
-        ("[  ]", "halve or double the bar's steps"),
-        ("n  N", "add or remove a bar"),
-        ("", ""),
-        ("ctrl-o", "open another song from this folder"),
-        ("v", "full-screen visuals; a lets them wander, → next"),
-        ("", ""),
-        ("", "IN THE PADS TAB"),
+    use KeyCode::{Backspace, Char, Down, Enter, Esc, F, Left, PageDown, PageUp, Right, Tab, Up};
+    type Keys = &'static [(&'static str, &'static str, KeyCode, bool)];
+    // Section, whether its keys work on the notes, and the keys.
+    const PAGES: &[(&str, bool, Keys)] = &[
         (
-            "1234 QWER ASDF ZXCV",
-            "strike a pad; Enter arms recording; Esc leaves",
+            "ANYWHERE",
+            false,
+            &[
+                ("Space", "play or stop", Char(' '), false),
+                ("Tab", "next panel", Tab, false),
+                ("L", "loop the section or play on", Char('l'), false),
+                ("Ctrl-S", "save", Char('s'), true),
+                ("Ctrl-Z", "undo", Char('z'), true),
+                ("Ctrl-Y", "redo", Char('y'), true),
+                ("Ctrl-O", "open another song", Char('o'), true),
+                ("Ctrl-R", "reload the file", Char('r'), true),
+                ("Ctrl-E", "export mix, stems, session", Char('e'), true),
+                ("Ctrl-A", "sound card and keyboard", Char('a'), true),
+                ("C", "ask Claude", Char('c'), false),
+                ("V", "visuals", Char('v'), false),
+                ("/", "search the sounds", Char('/'), false),
+                ("B", "hide the sound list", Char('b'), false),
+                ("T", "rename the song", Char('t'), false),
+                ("W", "welcome", Char('w'), false),
+                ("F1", "this page", F(1), false),
+                ("Q", "quit", Char('q'), false),
+            ],
         ),
-        ("", ""),
-        ("", "MOUSE"),
-        ("Click", "everything. ◂ ▸ change a value"),
-        ("Scroll", "over any value, note, fader or knob"),
-        ("Right-click", "clear a step, reset a knob or fader"),
+        (
+            "IN THE SONG GRID",
+            false,
+            &[
+                ("←", "", Left, false),
+                ("↑", "", Up, false),
+                ("↓", "", Down, false),
+                ("→", "move", Right, false),
+                ("Enter", "edit the block", Enter, false),
+                ("P", "loop this section", Char('p'), false),
+                ("M", "mute", Char('m'), false),
+                ("S", "solo", Char('s'), false),
+                ("X", "instrument off here", Char('x'), false),
+                ("D", "duplicate the section", Char('d'), false),
+                ("A", "add the picked sound", Char('a'), false),
+                ("Del", "remove the instrument", Backspace, false),
+                ("+", "", Char('+'), false),
+                ("−", "tempo", Char('-'), false),
+            ],
+        ),
+        (
+            "IN THE NOTES",
+            true,
+            &[
+                ("1", "", Char('1'), false),
+                ("2", "", Char('2'), false),
+                ("3", "", Char('3'), false),
+                ("4", "", Char('4'), false),
+                ("5", "", Char('5'), false),
+                ("6", "", Char('6'), false),
+                ("7", "a scale step", Char('7'), false),
+                ("@", "the chord", Char('@'), false),
+                ("x", "hit", Char('x'), false),
+                ("X", "loud hit", Char('X'), false),
+                ("o", "soft hit", Char('o'), false),
+                (".", "silence", Char('.'), false),
+                ("_", "hold", Char('_'), false),
+                ("+", "", Char('+'), false),
+                ("-", "a step up, down", Char('-'), false),
+                ("'", "", Char('\''), false),
+                (",", "an octave up, down", Char(','), false),
+                ("!", "accent", Char('!'), false),
+                ("~", "slide", Char('~'), false),
+                ("c", "chance", Char('c'), false),
+                ("r", "repeats", Char('r'), false),
+                ("[", "", Char('['), false),
+                ("]", "fewer, more steps", Char(']'), false),
+                ("n", "add a bar", Char('n'), false),
+                ("N", "remove a bar", Char('N'), false),
+                ("PgUp", "", PageUp, false),
+                ("PgDn", "other pattern", PageDown, false),
+                ("Esc", "back to the grid", Esc, false),
+            ],
+        ),
     ];
-    let mut lines: Vec<(Rgb, String)> = rows
-        .iter()
-        .map(|(k, v)| {
-            if k.is_empty() {
-                (AMBER, (*v).to_string())
-            } else {
-                (TEXT, format!("{k:<24}{v}"))
+    const MOUSE: &str = "Click anything, these keys too. ◂ ▸ or the wheel change a value. Click a knob's name, or a fader twice, to put it back; right-click does the same and clears a step. Pads: 1234 QWER ASDF ZXCV, Enter arms recording.";
+    let w = 100.min(area.width - 4);
+    // Lay the keys out in lines first, to know how tall the box is.
+    let mut at: Vec<(u16, u16)> = Vec::new();
+    let mut heads: Vec<u16> = Vec::new();
+    let mut y = 0;
+    for (_, _, keys) in PAGES {
+        heads.push(y);
+        y += 1;
+        let mut x = 0;
+        for (cap, what, ..) in *keys {
+            let need = (cap.chars().count() + what.chars().count() + 3) as u16;
+            if x > 0 && x + need > w - 4 {
+                x = 0;
+                y += 1;
             }
-        })
-        .collect();
-    lines.push((TEXT, String::new()));
-    lines.push((
-        GREEN,
-        "Press W for the four-step welcome again.".to_string(),
-    ));
-    modal(p, area, "Keys and mouse  —  any key closes", &lines);
+            at.push((x, y));
+            x += need + if what.is_empty() { 0 } else { 2 };
+        }
+        y += 2;
+    }
+    let mouse = wrap(MOUSE, usize::from(w) - 4);
+    let wanted = y + mouse.len() as u16 + 3;
+    // Without room to spare, do without the empty lines.
+    let tight = u16::from(wanted > area.height - 2);
+    let h = (wanted - tight * PAGES.len() as u16).min(area.height - 2);
+    let r = frame(p, area, w, h, "Keys and mouse  —  click a key to use it");
+    let bottom = r.y + r.height - 1;
+    let mut places = at.into_iter();
+    for (i, ((title, edit, keys), head)) in PAGES.iter().zip(heads).enumerate() {
+        let shift = r.y + 2 - tight - tight * i as u16;
+        if head + shift < bottom {
+            p.bold(r.x + 2, head + shift, title, AMBER, RAISED);
+        }
+        for ((cap, what, code, ctrl), (x, y)) in keys.iter().zip(&mut places) {
+            if y + shift < bottom {
+                let target = Target::Press {
+                    code: *code,
+                    ctrl: *ctrl,
+                    edit: *edit,
+                };
+                keycap(p, r.x + 2 + x, y + shift, cap, what, RAISED, target);
+            }
+        }
+    }
+    let top = y + r.y + 2 - tight - tight * PAGES.len() as u16;
+    for (i, line) in mouse.iter().enumerate() {
+        let y = top + i as u16;
+        if y < bottom {
+            p.text(r.x + 2, y, line, MUTED, RAISED);
+        }
+    }
 }
 
-fn modal(p: &mut Painter, area: Rect, title: &str, lines: &[(Rgb, String)]) {
+/// An empty box in the middle: a click outside it or on its ✕ closes it.
+fn frame(p: &mut Painter, area: Rect, w: u16, h: u16, title: &str) -> Rect {
+    let r = rect((area.width - w) / 2, (area.height - h) / 2, w, h);
+    p.hit(area, Target::Overlay);
+    p.hit(r, Target::Inert);
+    p.fill(r, RAISED);
+    p.fill(rect(r.x, r.y, r.width, 1), AMBER);
+    p.bold(r.x + 2, r.y, title, BLACK, AMBER);
+    p.button(
+        r.x + r.width - 4,
+        r.y,
+        " ✕ ",
+        BLACK,
+        AMBER,
+        press(KeyCode::Esc),
+    );
+    r
+}
+
+/// Lines of text in a box, with buttons under them.
+fn modal(
+    p: &mut Painter,
+    area: Rect,
+    title: &str,
+    lines: &[(Rgb, String)],
+    buttons: &[(&str, Target)],
+) -> Rect {
     let w = (lines
         .iter()
         .map(|(_, l)| l.chars().count())
+        .chain([title.chars().count() + 4])
         .max()
         .unwrap_or(20) as u16
         + 4)
     .clamp(30, area.width - 4);
-    let h = (lines.len() as u16 + 4).min(area.height - 2);
-    let r = rect((area.width - w) / 2, (area.height - h) / 2, w, h);
-    p.hit(area, Target::Overlay);
-    p.fill(r, RAISED);
-    p.fill(rect(r.x, r.y, r.width, 1), AMBER);
-    p.bold(r.x + 2, r.y, title, BLACK, AMBER);
+    let foot = if buttons.is_empty() { 0 } else { 2 };
+    let h = (lines.len() as u16 + 4 + foot).min(area.height - 2);
+    let r = frame(p, area, w, h, title);
     for (i, (fg, line)) in lines
         .iter()
-        .take(usize::from(h.saturating_sub(3)))
+        .take(usize::from(h.saturating_sub(3 + foot)))
         .enumerate()
     {
         p.text_in(
@@ -3230,22 +3536,18 @@ fn modal(p: &mut Painter, area: Rect, title: &str, lines: &[(Rgb, String)]) {
             Style::default().fg(col(*fg)).bg(col(RAISED)),
         );
     }
+    let mut x = r.x + 2;
+    for (label, target) in buttons {
+        x = p.button(x, r.y + r.height - 2, label, BLACK, GREEN, target.clone()) + 1;
+    }
+    r
 }
 
 fn open_list(app: &App, p: &mut Painter, area: Rect) {
     let w = 86.min(area.width.saturating_sub(4)).max(30);
     let rows = usize::from(area.height.saturating_sub(8)).max(3);
     let h = (app.files.len().min(rows) as u16 + 5).min(area.height.saturating_sub(2));
-    let r = rect(
-        (area.width - w) / 2,
-        (area.height.saturating_sub(h)) / 2,
-        w,
-        h,
-    );
-    p.hit(area, Target::Overlay);
-    p.fill(r, RAISED);
-    p.fill(rect(r.x, r.y, r.width, 1), AMBER);
-    p.bold(r.x + 2, r.y, "open a song", BLACK, AMBER);
+    let r = frame(p, area, w, h, "open a song");
     if app.files.is_empty() {
         p.text(
             r.x + 2,
@@ -3313,7 +3615,7 @@ fn open_list(app: &App, p: &mut Painter, area: Rect) {
         r.x + 2,
         r.y + r.height - 2,
         r.x + r.width - 2,
-        "click or ↑ ↓ Enter · esc closes · `doinu ask FILE \"…\" --new` writes a new one",
+        "click a song, scroll for more · `doinu ask FILE \"…\" --new` writes a new one",
         Style::default().fg(col(MUTED)).bg(col(RAISED)),
     );
 }
@@ -3322,11 +3624,7 @@ fn open_list(app: &App, p: &mut Painter, area: Rect) {
 fn devices(app: &App, p: &mut Painter, area: Rect) {
     let w = 74.min(area.width.saturating_sub(4)).max(30);
     let h = ((app.outputs.len() + app.inputs.len()) as u16 + 14).min(area.height.saturating_sub(2));
-    let r = rect((area.width - w) / 2, (area.height - h) / 2, w, h);
-    p.hit(area, Target::Overlay);
-    p.fill(r, RAISED);
-    p.fill(rect(r.x, r.y, r.width, 1), AMBER);
-    p.bold(r.x + 2, r.y, "sound card and keyboard", BLACK, AMBER);
+    let r = frame(p, area, w, h, "sound card and keyboard");
     let bottom = r.y + r.height - 2;
     let mut y = r.y + 2;
     let mut row = |p: &mut Painter, text: &str, on: bool, target: Option<Target>| {
@@ -3393,7 +3691,7 @@ fn devices(app: &App, p: &mut Painter, area: Rect) {
     let about = match &app.audio {
         Some(a) => {
             let broke = match a.shared.dropouts() {
-                0 => "esc closes".to_string(),
+                0 => "no dropouts".to_string(),
                 n => format!("{n} dropouts: a larger buffer helps"),
             };
             format!(
@@ -3403,7 +3701,7 @@ fn devices(app: &App, p: &mut Painter, area: Rect) {
                 a.shared.latency() * 1000.0
             )
         }
-        None => "no sound card in use · esc closes".into(),
+        None => "no sound card in use".into(),
     };
     p.text_in(
         r.x + 2,
@@ -3438,5 +3736,19 @@ fn diags(app: &App, p: &mut Painter, area: Rect) {
             "nothing to fix — `doinu analyze` reports on the mix".into(),
         ));
     }
-    modal(p, area, "problems (any key closes)", &lines);
+    let shown = lines.len();
+    let r = modal(
+        p,
+        area,
+        "what to check  —  click a line to go there",
+        &lines,
+        &[],
+    );
+    let rows = usize::from(r.height.saturating_sub(3)).min(shown);
+    for (i, d) in app.diags.iter().take(rows).enumerate() {
+        if d.line > 0 {
+            let y = r.y + 2 + i as u16;
+            p.hit(rect(r.x + 1, y, r.width - 2, 1), Target::Problem(d.line));
+        }
+    }
 }
