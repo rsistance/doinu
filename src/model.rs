@@ -231,6 +231,8 @@ pub struct Step {
     pub glide: bool,
     /// Played early (negative) or late, in percent of a step.
     pub nudge: i8,
+    /// Plays only on the last of every N passes of its lane; 0 or 1 is always.
+    pub every: u8,
 }
 
 impl Step {
@@ -242,6 +244,7 @@ impl Step {
             ratchet: 1,
             glide: false,
             nudge: 0,
+            every: 0,
         }
     }
 

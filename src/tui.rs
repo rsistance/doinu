@@ -93,6 +93,8 @@ pub(crate) enum Act {
     Hold,
     Rest,
     Chord,
+    /// Change every note of the lane under the cursor at once.
+    Lane(edit::LaneTool),
 }
 
 /// Fields of the step under the cursor that can be scrolled or clicked.
@@ -180,6 +182,8 @@ pub(crate) enum Target {
     BpmScale(bool),
     Pad(usize),
     PadRecord,
+    /// A key of the on-screen piano, by MIDI note.
+    Key(i32),
     /// Show the songs that can be opened.
     Open,
     /// Open entry N of that list.
@@ -413,6 +417,8 @@ pub(crate) struct App {
     pub file_at: usize,
     /// The entry clicked once while there were unsaved changes.
     file_armed: Option<usize>,
+    /// Piano keys struck by hand: instrument, note, when.
+    pub key_hits: Vec<(usize, i32, Instant)>,
     /// Pad hits are written into the playing section.
     pub pad_rec: bool,
     /// When each pad was last struck, for its flash.
@@ -509,6 +515,7 @@ impl App {
             files: Vec::new(),
             file_at: 0,
             file_armed: None,
+            key_hits: Vec::new(),
             pad_rec: false,
             pad_hit: vec![None; crate::engine::MAX_CHANNELS],
             viz: None,
@@ -996,6 +1003,31 @@ impl App {
 
     fn act(&mut self, act: Act) {
         match act {
+            Act::Lane(tool) => {
+                let n = self.song.key.scale.len().max(1) as i32;
+                let (pattern, lane) = (self.pattern, self.cursor.lane);
+                if self
+                    .song
+                    .patterns
+                    .get(pattern)
+                    .and_then(|p| p.lanes.get(lane))
+                    .is_none()
+                {
+                    self.say("pick a block first: the tools change its line of notes");
+                    return;
+                }
+                self.checkpoint();
+                if let Some(l) = self
+                    .song
+                    .patterns
+                    .get_mut(pattern)
+                    .and_then(|p| p.lanes.get_mut(lane))
+                {
+                    edit::lane_tool(l, tool, n);
+                }
+                self.changed();
+                self.say(tool.done());
+            }
             Act::LoopSection => self.launch(self.row),
             Act::RenameSection => {
                 let name = self
@@ -1271,6 +1303,7 @@ impl App {
             Target::Open => self.open_list(),
             Target::OpenFile(i) => self.open_file(i),
             Target::Pad(i) => self.hit_pad(i),
+            Target::Key(pitch) => self.press_key(pitch),
             Target::PadRecord => self.toggle_pad_rec(),
             Target::Viz => self.set_scene(self.last_scene),
             Target::Export => self.export(),
@@ -1851,6 +1884,106 @@ impl App {
         self.overlay = Overlay::None;
         self.arrived = Some(Instant::now());
         self.say(format!("opened {}", file.shown));
+    }
+
+    /// The notes an instrument is sounding right now: what the song plays
+    /// at the playhead, and keys struck by hand a moment ago.
+    pub fn sounding(&self, chan: usize) -> Vec<i32> {
+        let mut out: Vec<i32> = self
+            .key_hits
+            .iter()
+            .filter(|(c, _, at)| *c == chan && at.elapsed() < Duration::from_millis(350))
+            .map(|(_, p, _)| *p)
+            .collect();
+        if self.playing
+            && let Some(row) = self.program.rows.get(self.play_row)
+        {
+            let now = f64::from(self.play_beat);
+            out.extend(
+                row.events
+                    .iter()
+                    .take_while(|e| e.beat <= now)
+                    .filter(|e| usize::from(e.chan) == chan && now < e.beat + f64::from(e.beats))
+                    .map(|e| e.pitch as i32),
+            );
+        }
+        out
+    }
+
+    /// The notes the step under the cursor holds, when it belongs to `chan`.
+    pub fn cursor_notes(&self, chan: usize) -> Vec<i32> {
+        let c = self.cursor;
+        let Some(lane) = self
+            .song
+            .patterns
+            .get(self.pattern)
+            .and_then(|p| p.lanes.get(c.lane))
+        else {
+            return Vec::new();
+        };
+        if self.song.inst(&lane.inst) != Some(chan) {
+            return Vec::new();
+        }
+        let Some(step) = lane.bars.get(c.bar).and_then(|b| b.get(c.step)) else {
+            return Vec::new();
+        };
+        let mut pitches = Vec::new();
+        resolver(&self.song, chan, lane).cell(&step.cell, &self.song.key.tonic(), &mut pitches);
+        pitches
+    }
+
+    /// A key of the on-screen piano: hear it, and while writing notes for
+    /// this instrument, put it on the step under the cursor and move on.
+    fn press_key(&mut self, pitch: i32) {
+        let track = self.track;
+        if self.song.insts.get(track).is_none() {
+            return;
+        }
+        self.send(Cmd::Note {
+            chan: track,
+            pitch: pitch as f32,
+            vel: 0.8,
+            seconds: 0.4,
+        });
+        self.key_hits
+            .retain(|(_, _, at)| at.elapsed() < Duration::from_millis(400));
+        self.key_hits.push((track, pitch, Instant::now()));
+        if self.view != View::Notes {
+            return;
+        }
+        let c = self.cursor;
+        let Some(lane) = self
+            .song
+            .patterns
+            .get(self.pattern)
+            .and_then(|p| p.lanes.get(c.lane))
+        else {
+            return;
+        };
+        if self.song.inst(&lane.inst) != Some(track) || self.lane_is_drum_at(lane) {
+            return;
+        }
+        // In the key it is written as a degree, so the song still transposes.
+        let res = resolver(&self.song, track, lane);
+        let rel = pitch - res.base - self.song.key.root_offset() - res.transpose;
+        let n = self.song.key.scale.len() as i32;
+        let note = (1..=n)
+            .find(|d| self.song.key.degree(*d) == rel.rem_euclid(12))
+            .map_or(Pitch::Abs(pitch - res.transpose), |degree| Pitch::Degree {
+                degree,
+                alter: 0,
+                octave: rel.div_euclid(12),
+            });
+        self.editing = true;
+        if edit::step_mut(&mut self.song, self.pattern, c.lane, c.bar, c.step).is_none() {
+            return;
+        }
+        self.checkpoint();
+        if let Some(step) = edit::step_mut(&mut self.song, self.pattern, c.lane, c.bar, c.step) {
+            step.cell = Cell::Notes(vec![note]);
+        }
+        self.changed();
+        self.advance(1);
     }
 
     fn toggle_pad_rec(&mut self) {
@@ -3247,6 +3380,69 @@ mod tests {
         assert_eq!(app.song.title, "Second");
         assert!(!app.dirty && app.overlay == Overlay::None && app.path.ends_with("ep/two.doinu"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_piano_shows_and_writes_notes() {
+        let src = "bpm 120\nkey C major\ninst keys keys.rhodes oct=4\npattern a\n  keys 1 . . . 5 . . .\nsong\n  one: a\n";
+        let mut app = App::new(PathBuf::from("x.doinu"), src, false);
+        app.overlay = Overlay::None;
+        // Let the panel finish sliding in.
+        let old = Instant::now()
+            .checked_sub(Duration::from_secs(9))
+            .unwrap_or_else(Instant::now);
+        app.view_seen.set((View::Notes, old));
+        let shown = screen(&mut app, 130, 46);
+        assert!(shown.contains("C4"), "the keyboard is labelled: {shown}");
+        // While it plays, the key of the sounding note is reported.
+        (app.playing, app.play_row, app.play_beat) = (true, 0, 0.2);
+        assert_eq!(app.sounding(0), vec![60]);
+        app.play_beat = 2.1;
+        assert_eq!(app.sounding(0), vec![67]);
+        app.playing = false;
+        // Clicking keys writes them on the step under the cursor and moves on.
+        app.cursor = Cursor {
+            lane: 0,
+            bar: 0,
+            step: 1,
+        };
+        let key = |app: &App, pitch: i32| {
+            app.hits
+                .iter()
+                .rev()
+                .find(|h| h.target == Target::Key(pitch))
+                .map(|h| h.rect)
+                .expect("a key")
+        };
+        for pitch in [64, 61] {
+            screen(&mut app, 130, 46);
+            let at = key(&app, pitch);
+            // The foot of a white key is clear of the black ones.
+            let y = if pitch == 64 {
+                at.y + at.height - 1
+            } else {
+                at.y
+            };
+            app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), at.x + 1, y));
+        }
+        let line = write(&app.song);
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(line.contains("keys 1 3 C#4 . 5"), "{line}");
+        // The lane tools act on the whole line.
+        let flat = |app: &App| {
+            write(&app.song)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        app.act(Act::Lane(edit::LaneTool::OctaveUp));
+        assert!(flat(&app).contains("keys 1' 3' C#5 . 5'"), "{}", flat(&app));
+        app.act(Act::Lane(edit::LaneTool::Reverse));
+        assert!(
+            flat(&app).contains(". . . 5' . C#5 3' 1'"),
+            "{}",
+            flat(&app)
+        );
     }
 
     #[test]

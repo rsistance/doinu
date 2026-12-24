@@ -341,6 +341,12 @@ fn compile_row(song: &Song, row: &SongRow) -> Row {
                     .unwrap_or(1.0),
             );
             let default_vel = lane.opt("vel").unwrap_or(100.0);
+            // `vel=60>110` swells across the lane's own bars, then starts again.
+            let vel_to = lane.opt("vel_to").unwrap_or(default_vel);
+            let arp = lane.opt("arp").map(|a| a as usize).filter(|_| !r.unpitched);
+            let octaves = lane.opt("octaves").map_or(1, |o| o as i32);
+            let mut arp_at = 0usize;
+            let strum = f64::from(lane.opt("strum").unwrap_or(0.0));
             // Notes still sounding, as (index into `events`, unswung end).
             let mut open: Vec<(usize, f64)> = Vec::new();
             let first = events.len();
@@ -363,17 +369,64 @@ fn compile_row(song: &Song, row: &SongRow) -> Row {
                                 e.beats = (warp(*end) - e.beat) as f32;
                             }
                         }
+                        // A step for every Nth pass waits its turn in silence.
+                        _ if step.every > 1
+                            && ((source + k) / lane.bars.len() + 1) % usize::from(step.every)
+                                != 0 =>
+                        {
+                            open.clear();
+                        }
                         _ => {
                             open.clear();
                             r.cell(&step.cell, chords.at(start), &mut pitches);
-                            let vel = f32::from(step.vel.unwrap_or(default_vel as u8)) / 127.0;
+                            if let Some(mode) =
+                                arp.filter(|_| matches!(step.cell, Cell::Hit | Cell::Chord(_)))
+                            {
+                                // One chord tone a step, walking the voiced chord.
+                                r.cell(&Cell::Chord(None), chords.at(start), &mut pitches);
+                                if let Cell::Chord(Some(_)) = step.cell {
+                                    r.cell(&step.cell, chords.at(start), &mut pitches);
+                                }
+                                pitches.sort_unstable();
+                                let one = pitches.clone();
+                                for o in 1..octaves {
+                                    pitches.extend(one.iter().map(|p| p + 12 * o));
+                                }
+                                let n = pitches.len().max(1);
+                                let at = match mode {
+                                    2 => n - 1 - arp_at % n,
+                                    3 if n > 1 => {
+                                        let k = arp_at % (2 * n - 2);
+                                        if k < n { k } else { 2 * n - 2 - k }
+                                    }
+                                    4 => (arp_at.wrapping_mul(2_654_435_761) >> 7) % n,
+                                    // Outside in: lowest, highest, second lowest…
+                                    5 => {
+                                        let k = arp_at % n;
+                                        if k % 2 == 0 { k / 2 } else { n - 1 - k / 2 }
+                                    }
+                                    _ => arp_at % n,
+                                };
+                                let pick = pitches.get(at).copied();
+                                pitches.clear();
+                                pitches.extend(pick);
+                                arp_at += 1;
+                            }
+                            let along = ((source + k) % pattern_bars % lane.bars.len()) as f32
+                                + i as f32 / n as f32;
+                            let lane_vel = default_vel
+                                + (vel_to - default_vel) * along / lane.bars.len() as f32;
+                            let vel = step.vel.map_or(lane_vel, f32::from) / 127.0;
                             let hits = step.ratchet.max(1) as usize;
                             let each = len / hits as f64;
                             let shift = f64::from(step.nudge) / 100.0 * len;
                             for h in 0..hits {
                                 let t0 = start + h as f64 * each;
                                 let beat = (warp(t0) + shift).max(0.0);
-                                for p in &pitches {
+                                for (voice, p) in pitches.iter().enumerate() {
+                                    // A strummed chord: each note a little after the one below.
+                                    let beat = beat
+                                        + strum * len * voice as f64 / pitches.len().max(1) as f64;
                                     if h + 1 == hits {
                                         open.push((events.len(), t0 + each));
                                     }

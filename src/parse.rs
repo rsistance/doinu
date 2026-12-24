@@ -48,6 +48,8 @@ struct Parser {
     block: Block,
     comments: Vec<String>,
     seen_item: bool,
+    /// Lanes the open pattern copied with `from` and has not replaced yet.
+    inherited: Vec<String>,
 }
 
 /// Cut a trailing comment. `#` only starts one at the beginning of a line or
@@ -353,6 +355,12 @@ impl Parser {
     }
 
     fn pattern(&mut self, n: usize, rest: &str) {
+        // `pattern b from a` starts as a copy of `a`; its lines replace lanes.
+        let (rest, parent) = match rest.split_once(" from ") {
+            Some((name, parent)) => (name, Some(parent.trim())),
+            None => (rest, None),
+        };
+        self.inherited.clear();
         let name = rest.trim();
         if !is_name(name) {
             self.err(
@@ -372,9 +380,22 @@ impl Parser {
         if self.song.pattern(name).is_some() {
             self.err(n, format!("pattern `{name}` is defined twice"));
         }
+        let mut lanes = Vec::new();
+        if let Some(parent) = parent {
+            match self.song.pattern(parent) {
+                Some(p) => {
+                    lanes.clone_from(&p.lanes);
+                    self.inherited = lanes.iter().map(|l| l.inst.clone()).collect();
+                }
+                None => {
+                    let near = nearest(parent, self.song.patterns.iter().map(|p| p.name.as_str()));
+                    self.err(n, format!("`pattern {name} from {parent}`: no pattern named `{parent}` above this line{near}"));
+                }
+            }
+        }
         self.song.patterns.push(Pattern {
             name: name.to_string(),
-            lanes: Vec::new(),
+            lanes,
             comments: std::mem::take(&mut self.comments),
             line: n,
         });
@@ -392,9 +413,20 @@ impl Parser {
             }
             if !tok.starts_with('[') {
                 if let Some((k, v)) = tok.split_once('=') {
-                    match lane_opt(k, v) {
-                        Ok(value) => opts.push((k.to_string(), value)),
+                    match lane_opts(k, v) {
+                        Ok(values) => opts.extend(values),
                         Err(e) => self.err(n, e),
+                    }
+                    continue;
+                }
+                if tok.ends_with(')') && tok.contains('(') {
+                    match euclid(&tok) {
+                        Ok(steps) => {
+                            if let Some(last) = bars.last_mut() {
+                                last.extend(steps);
+                            }
+                        }
+                        Err(e) => self.err(n, format!("`{tok}`: {e}")),
                     }
                     continue;
                 }
@@ -437,9 +469,15 @@ impl Parser {
             );
             return;
         }
+        let replaces = self.inherited.iter().position(|i| i == inst);
         let Some(pattern) = self.song.patterns.last_mut() else {
             return;
         };
+        // The first line for an instrument copied by `from` replaces its lane.
+        if let Some(i) = replaces {
+            self.inherited.remove(i);
+            pattern.lanes.retain(|l| l.inst != inst);
+        }
         // The same instrument again continues its lane: long patterns can be
         // written a few bars per line.
         if let Some(lane) = pattern.lanes.iter_mut().find(|l| l.inst == inst) {
@@ -688,15 +726,70 @@ fn check_knob(sound: &sounds::Sound, key: &str, value: f32) -> Result<(), String
     })
 }
 
+/// The ways an arpeggio can walk a chord, as written and as stored.
+pub const ARPS: [&str; 5] = ["up", "down", "updown", "random", "converge"];
+
+/// `K(N)` or `K(N,ROTATE)` after a step: that step struck K times, spread as
+/// evenly as possible over N steps.
+fn euclid(tok: &str) -> Result<Vec<Step>, String> {
+    let help = "write HITS, STEPS and an optional rotation: `x(3,8)`, `x(5,16,2)`";
+    let (body, args) = tok.split_once('(').ok_or(help)?;
+    let nums: Vec<usize> = args
+        .trim_end_matches(')')
+        .split(',')
+        .map(|a| a.trim().parse::<usize>().map_err(|_| help.to_string()))
+        .collect::<Result<_, _>>()?;
+    let (&k, &n) = (nums.first().ok_or(help)?, nums.get(1).ok_or(help)?);
+    if nums.len() > 3 || n == 0 || n > 64 || k > n {
+        return Err(format!("hits must fit in 1 to 64 steps; {help}"));
+    }
+    let hit = parse_one(if body.is_empty() { "x" } else { body })?;
+    let rotate = nums.get(2).copied().unwrap_or(0);
+    Ok((0..n)
+        .map(|i| {
+            let j = (i + rotate) % n;
+            // Bresenham: a hit wherever the running total crosses a whole number.
+            if k > 0 && (j * k) % n < k {
+                hit.clone()
+            } else {
+                Step::rest()
+            }
+        })
+        .collect())
+}
+
+/// A lane option as the values it stores: most are one number.
+fn lane_opts(key: &str, v: &str) -> Result<Vec<(String, f32)>, String> {
+    match key {
+        "arp" => {
+            let mode = ARPS
+                .iter()
+                .position(|a| *a == v)
+                .ok_or_else(|| format!("`arp={v}`: an arpeggio goes {}", ARPS.join(", ")))?;
+            Ok(vec![("arp".into(), mode as f32 + 1.0)])
+        }
+        "vel" if v.contains('>') => {
+            let (a, b) = v.split_once('>').unwrap_or((v, v));
+            Ok(vec![
+                ("vel".into(), lane_opt("vel", a)?),
+                ("vel_to".into(), lane_opt("vel", b)?),
+            ])
+        }
+        _ => Ok(vec![(key.to_string(), lane_opt(key, v)?)]),
+    }
+}
+
 fn lane_opt(key: &str, v: &str) -> Result<f32, String> {
     let (lo, hi) = match key {
         "oct" => (-1.0, 8.0),
         "gate" => (0.05, 4.0),
         "vel" => (1.0, 127.0),
         "transpose" => (-48.0, 48.0),
+        "octaves" => (1.0, 4.0),
+        "strum" => (0.0, 1.0),
         _ => {
             return Err(format!(
-                "`{key}={v}`: a lane takes oct=, gate=, vel= and transpose="
+                "`{key}={v}`: a lane takes oct=, gate=, vel= (or vel=FROM>TO), transpose=, arp=, octaves= and strum="
             ));
         }
     };
@@ -737,7 +830,7 @@ pub fn parse_step(tok: &str) -> Result<Vec<Step>, String> {
     let bases = tok.chars().filter(|c| is_base(*c)).count();
     let run = tok.starts_with(is_base)
         && tok.chars().all(|c| {
-            is_base(c) || matches!(c, '!' | '?' | '*' | ':' | '<' | '>') || c.is_ascii_digit()
+            is_base(c) || matches!(c, '!' | '?' | '*' | ':' | '<' | '>' | '/') || c.is_ascii_digit()
         });
     if bases > 1 && run {
         // Each hit keeps the modifiers written straight after it: `x.x?30`.
@@ -762,7 +855,7 @@ fn parse_one(tok: &str) -> Result<Step, String> {
     } else {
         tok.char_indices()
             .skip(1)
-            .find(|(_, c)| matches!(c, '!' | '?' | '*' | '~' | ':' | '<' | '>'))
+            .find(|(_, c)| matches!(c, '!' | '?' | '*' | '~' | ':' | '<' | '>' | '/'))
             .map_or(tok.len(), |(i, _)| i)
     };
     let (body, mods) = tok.split_at(body_end);
@@ -798,6 +891,14 @@ fn parse_one(tok: &str) -> Result<Step, String> {
                     .ok()
                     .filter(|n| (1..=8).contains(n))
                     .ok_or("`*N` repeats the step N times, N from 2 to 8, e.g. `x*3`")?;
+                rest = after;
+            }
+            '/' => {
+                step.every = num
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|n| (2..=16).contains(n))
+                    .ok_or("`/N` plays the step only on the last of every N passes of its lane, N from 2 to 16, e.g. `x/4`")?;
                 rest = after;
             }
             '<' | '>' => {
@@ -1071,6 +1172,69 @@ song
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].patterns, vec!["a"]);
     }
+    #[test]
+    fn euclid_from_arp_and_swells() {
+        let src = "bpm 100\nkey C minor\ninst kick kick.909\ninst keys keys.rhodes\nprog p i | iv\n\
+                   pattern a\n  kick x(3,8)\n  keys x x x x x x x x arp=updown octaves=2 vel=50>110\n\
+                   pattern b from a\n  kick x(5,8,1)\nsong\n  one: a prog=p\n  two: b prog=p\n";
+        let song = load(src).unwrap_or_else(|d| panic!("{d:?}"));
+        let hits = |p: usize| -> String {
+            song.patterns[p]
+                .lanes
+                .iter()
+                .find(|l| l.inst == "kick")
+                .unwrap()
+                .bars[0]
+                .iter()
+                .map(|s| if s.cell == Cell::Hit { 'x' } else { '.' })
+                .collect()
+        };
+        assert_eq!(hits(0), "x..x..x.");
+        assert_eq!(hits(1).matches('x').count(), 5);
+        // The copy keeps the lane it did not replace.
+        assert_eq!(song.patterns[1].lanes.len(), 2);
+        let text = crate::write::write(&song);
+        assert!(
+            text.contains("arp=updown") && text.contains("vel=50>110"),
+            "{text}"
+        );
+        assert_eq!(crate::write::write(&load(&text).unwrap()), text);
+        let program = crate::compile::compile(&song);
+        let keys: Vec<&crate::engine::Event> = program.rows[0]
+            .events
+            .iter()
+            .filter(|e| e.chan == 1)
+            .collect();
+        assert_eq!(keys.len(), 16);
+        assert!(
+            keys[0].pitch < keys[1].pitch && keys[1].pitch < keys[2].pitch,
+            "it climbs"
+        );
+        assert!(keys[0].vel < keys[7].vel, "it swells");
+        // A fill on every fourth pass, and a strummed chord.
+        let song = load("bpm 120\nkey C major\ninst k kick.909\ninst g keys.rhodes\npattern a\n  k x . . x/4\n  g @ . . . strum=0.5\nsong\n  one: a x4\n").unwrap();
+        let program = crate::compile::compile(&song);
+        let kicks = program.rows[0]
+            .events
+            .iter()
+            .filter(|e| e.chan == 0)
+            .count();
+        assert_eq!(kicks, 5, "four downbeats and one fill");
+        let chord: Vec<f64> = program.rows[0]
+            .events
+            .iter()
+            .filter(|e| e.chan == 1 && e.beat < 1.0)
+            .map(|e| e.beat)
+            .collect();
+        assert!(
+            chord.len() >= 3 && chord.windows(2).all(|w| w[1] > w[0]),
+            "{chord:?}"
+        );
+        assert!(crate::write::write(&song).contains("x/4"));
+        assert!(load("inst k kick.909\npattern a\n  k x(9,8)\n").is_err());
+        assert!(load("inst k kick.909\npattern a from nope\n  k x\n").is_err());
+    }
+
     #[test]
     fn modifiers_may_sit_inside_a_run() {
         let steps = parse_step("x.o?30x*2X").unwrap();

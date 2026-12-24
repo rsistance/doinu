@@ -1,5 +1,6 @@
 # Itsasargi, track 3. "Keinu" is the wink of the lamp: a sixteenth-note arpeggio
 # that opens slowly, a soft four-on-the-floor, off-beat hats, two wide peaks.
+# The motif (5 3 2) stays unresolved until the last bar, where it comes home to 1.
 title Keinu
 bpm 100
 key A minor
@@ -8,82 +9,110 @@ delay time=3/16 feedback=0.42
 master gain=-2
 
 inst kick   kick.soft
-inst hat    hat.closed   level=3 pan=0.15
-inst rim    rim          level=-4 pan=-0.2 reverb=0.3
-inst shake  shaker       level=1 pan=0.3
+inst hat    hat.closed   level=3 pan=0.15 human=0.25
+inst rim    rim          level=-4 pan=-0.2 reverb=0.3 human=0.25
+inst shake  shaker       level=1 pan=0.3 human=0.3
 inst bass   bass.sub     level=-3
 inst pad    pad.warm     cutoff=0.5 chorus=0.5 reverb=0.5
-inst arp    pluck.synth  cutoff=0.6 level=2 pan=-0.25 delay=0.3 reverb=0.25 gate=0.7
-inst glint  pluck.bright pan=0.45 level=0 delay=0.4 reverb=0.4
-inst lead   lead.soft    delay=0.35 reverb=0.4
+inst arp    pluck.synth  cutoff=0.6 level=2 pan=-0.25 delay=0.3 reverb=0.25 gate=0.7 human=0.15
+inst glint  pluck.bright pan=0.45 level=0 delay=0.4 reverb=0.4 human=0.2
+inst lead   lead.soft    delay=0.35 reverb=0.4 human=0.2
 inst crash  crash        level=-4 reverb=0.5
 inst riser  fx.riser     level=-4
 
-prog main   Am9 | Fmaj7 | Cmaj7 | Em7
-prog lift   Fmaj7 | G6 | Am9 | Cmaj7
+prog main     Am9 | Fmaj7 | Cmaj7 | Em7
+prog lift     Fmaj7 | G6 | Am9 | Cmaj7
+prog resolve  Am9 | Am9
 
-# --- drums: soft and steady ---------------------------------------------------
+# --- drums: soft and steady, with ghosts that come round ----------------------
 pattern four
-  kick   x... x... x... x...
+  kick   x... x... x... x..o/4
 
 pattern offs
-  hat    ..x. ..x. ..x. ..x.
+  hat    ..x. ..x. ..x. ..xo/4
 
-pattern offs_busy
-  hat    ..x. ..xo ..x. ..x.  | ..x. ..x. ..xo ..x?60o
+pattern offs_busy from offs
+  hat    ..x. ..xo?40 ..x. ..x.  | ..x. ..x. ..xo ..xo/4
 
 pattern clicks
-  rim    .... x... .... x...  | .... x... .... x..o
+  rim    .... x>6 . . . .... x>6 . . o?40  | .... x>6 . . . ..o/4 . x>6 . . o
 
 pattern shimmer
-  shake  o.xo o.xo o.xo o.xo
+  shake  o(3,8) o(3,8,2) | o(3,8) o(5,8)
 
 # --- bass: deep, long, out of the way -----------------------------------------
 pattern deep
-  bass   @1 _ _ _  _ _ . .  . . @1 _  _ _ . .
+  bass   @1 _ _ _  _ _ . .  . . @1 _  _ _ . .  vel=98>78
 
 pattern walk
-  bass   @1 _ _ .  . . @1 _  _ _ . .  @1 _ . .   | @1 _ _ .  . . @1 _  _ _ . .  @3 _ . .
+  bass   @1 _ _ .  . . @1 _  _ _ . .  @1:72 _ . .  | @1 _ _ .  . . @1 _  _ _ . .  @3:76 _ . .  vel=84>100
 
-# --- harmony ------------------------------------------------------------------
+# --- harmony: four bars, one slow breath --------------------------------------
 pattern air
-  pad    @ _ _ _
+  pad    @ _ _ _ | @ _ _ _ | @ _ _ _ | @ _ _ _  vel=74>92
 
+# the last bars: one rolled chord, and the motif finally reaches the tonic
 pattern home_
   pad    @ _ _ _ | _ _ _ _
-  bass   @1 _ _ _ | _ _ . .
-  arp    @1 . . .  @3 . . .  @1' . . .  . . . .  | . . . .  . . . .  . . . .  . . . .
+  bass   @1:78 _ _ _ | _ _ . .
+  arp    @1 . . .  @3 . . .  @1' . . .  . . . .  | . . . .  . . . .  . . . .  . . . .  vel=80>50
+  glint  @:56 _ _ _ | _ _ . .  strum=0.8
+  lead   3 _ . 2  _ . . .  | 1 _ _ _  _ _ . .  vel=74>58
 
 # --- the hypnotic sixteenths --------------------------------------------------
 pattern arp
-  arp    @1 @3 @2 @3  @4 @3 @2 @3  @1 @3 @2 @3  @4 @3 @1' @3
-  arp    | @1 @3 @2 @3  @4 @3 @2 @3  @1' @3 @4 @3  @2 @3 @4 @3
+  arp    @1 @3 @2:60 @3  @4 @3 @2:60 @3  @1 @3 @2:62 @3  @4 @3 @1' @3:64  | @1 @3 @2:64 @3  @4 @3 @2:64 @3  @1' @3 @4 @3:68  @2 @3 @4 .  vel=70>94
 
-pattern arp_hi
-  arp    @1 @2 @3 @4  @1' @4 @3 @2  @1 @2 @3 @4  @2' @1' @4 @3
-  arp    | @1 @3 @2 @3  @4 @3 @1' @3  @2' @1' @4 @3  @1' @4 @3 @2
+# the same figure with air let in, for the breakdown and the ending
+pattern arp_thin from arp
+  arp    @1 . @2 @3  . @3 @2:56 .  @1 . @2 @3  @4 . . .  | @1 . @2 @3  . @3 @2:56 .  @1' . @4 @3  . . . .  vel=84>66
+
+# second peak: the chord walked up and back over two octaves
+pattern arp_hi from arp
+  arp    xxx. xxxx xxx. xxx. | xxxx xxx. xxxx x.x.  arp=updown octaves=2 vel=68>96
 
 pattern glint
-  glint  . . @3 .  . @1' . .  . . @4 .  . @3 . @2?70
+  glint  . . @3 .  . @1' . .  . . @4:66 .  . @3:62 . @2?40  | . . @3 .  . @1' . .  . . . .  . . @2:60 .  vel=70>90
+
+pattern glint_wide from glint
+  glint  ..x. .x.. ..x. .... | ..x. .x.. .... ..x.  arp=converge vel=66>90
+
+# breakdown: one slow rolled chord every other bar
+pattern veil
+  glint  @ _ _ . | . . . . | @ _ _ . | . . . .  strum=0.7 vel=54>70
 
 # --- the motif and its returns ------------------------------------------------
-# first only the call, with a bar of silence as the answer
+# first only the call, answered by silence; then an answer starts to form
 pattern hint
-  lead   5 _ . 3  _ . 2 .  | . . . . . . . .  | 5 _ . 3  _ . 2 .  | . . . . . . . .
+  lead   5 _ . 3  _ . 2:60 .  | . . . . . . . .  | 5 _ . 3  _ . 2:62 .  | . . . . . . . .  | 5 _ . 3  _ . 2:64 .  | . . . . . . 2:60 .  | 3 _ . 5!  _ . 3:68 .  | 2 _ _ _  . . . .  vel=68>90
 
-# the full tune: call, answer, call, rest; then the call rising
+# after the storm: the call sinks and goes quiet
+pattern hint_late from hint
+  lead   5 _ . 3  _ . 2:62 .  | . . . . . . . .  | 3 _ . 2  _ . 3:58 .  | 2 _ _ _  . . . .  | 5 _ . 3  _ . 2:58 .  | 1 _ _ _  . . . .  | . . . . . . . .  | . . . . . . . .  vel=90>62
+
+# the full tune: call, answer, call, rest; then the call rising to 7
 pattern tune
-  lead   5 _ . 3  _ . 2 .  | 3 _ _ _  . . 1 .  | 5 _ . 3  _ . 2 .  | 2 _ _ _  _ . . .
-  lead   | 5 _ . 3  _ . 5 .  | 6 _ _ _  . . 5 .  | 7 _ . 5  _ . 3 .  | 5 _ _ _  _ . . .
+  lead   5 _ . 3  _ . 2:64 .  | 3 _ _ _  . . 4:62 .  | 5 _ . 3  _ . 2:66 .  | 2 _ _ _  . . . .  | 5 _ . 3  _ . 5:76 .  | 6 _ _ _  . . 5:74 .  | 7! _ . 5  _ . 3:72 .  | 5 _ _ _  _ . . .  vel=74>98
 
-# second peak: the same shape from the octave
-pattern tune_high
-  lead   1' _ . 7  _ . 5 .  | 6 _ _ _  . . 1' .  | 7 _ . 5  _ . 3 .  | 2' _ _ _  _ . . .
-  lead   | 1' _ . 7  _ . 5 .  | 3 _ . 5  _ . 6 .  | 5 _ . 3  _ . 2 .  | 5 _ _ _  _ _ . .
+# told again: the answers move, the high note lingers and steps down
+pattern tune_again from tune
+  lead   5 _ . 3  _ . 2:64 .  | 3 _ . 1  _ . 2:62 .  | 3 _ . 5  _ . 3:68 .  | 2 _ _ _  . . . .  | 5 _ . 3  _ . 5:76 .  | 6 _ . 5  _ . 6:78 .  | 7! _ _ _  _ . 6:72 .  | 5 _ _ _  _ . . .  vel=76>100
+
+# second peak: the same shape from the octave, highest in bar four
+pattern tune_high from tune
+  lead   1' _ . 7  _ . 5:74 .  | 6 _ _ _  . . 1':78 .  | 7 _ . 5  _ . 7:78 .  | 2'! _ _ _  _ . . .  | 1' _ . 7  _ . 5:72 .  | 3 _ . 5  _ . 6:70 .  | 5 _ . 3  _ . 2:64 .  | 5 _ _ _  _ _ . .  vel=100>78
+
+# its last telling: a longer climb, then all the way down
+pattern tune_high_again from tune_high
+  lead   1' _ . 7  _ . 5:74 .  | 6 _ . 5  _ . 6:76 .  | 7 _ _ _  . . 1':80 .  | 2'! _ _ _  _ . 1':76 .  | 1' _ . 7  _ . 5:72 .  | 6 _ _ _  . . 5:70 .  | 5 _ . 3  _ . 2:62 .  | 2 _ _ _  _ _ . .  vel=102>74
 
 # breakdown: the motif slowed to long breaths over the lift chords
 pattern sigh
-  lead   3 _ _ _  . . 1 .  | 2 _ _ _  . . 7, .  | 3 _ . 2  _ . 1 .  | 5 _ _ _  _ . . .
+  lead   3 _ _ _  . . 1:60 .  | 2 _ _ _  . . 7,:58 .  | 3 _ . 2  _ . 3:64 .  | 5:90 _ _ _  _ . . .  | 3 _ _ _  . . 1:60 .  | 2 _ _ _  . . . .  | 1 _ . 2  _ . 1:60 .  | 3 _ _ _  . . . .  vel=68>84
+
+# rebuild: the same breaths, now climbing towards the second peak
+pattern sigh_rise from sigh
+  lead   3 _ _ _  . . 1:62 .  | 2 _ _ _  . . 2:62 .  | 3 _ . 2  _ . 3:66 .  | 5 _ _ _  . . . .  | 3 _ _ _  . . 5:70 .  | 4 _ _ _  . . 2:68 .  | 3 _ . 5  _ . 6:78 .  | 7! _ _ _  . . . .  vel=70>98
 
 # --- transitions --------------------------------------------------------------
 pattern hit
@@ -91,16 +120,19 @@ pattern hit
 
 pattern rise
   riser  1 _ _ _ | _ _ _ _
+  rim    .... .... .... .... | .... ..o. .... o.oo
 
 song
   dawn:    air arp prog=main x2 arp.hicut=350>800 arp.level=-8>-3 pad.hicut=600>1500
   pulse:   air arp four deep prog=main x2 arp.hicut=800>2000 pad.hicut=1500>4000 kick.level=-12>0 bass.level=-10>-3
-  drift:   air arp four offs deep hint prog=main x2 arp.hicut=2000>4500 pad.hicut=4000>8000 lead.level=-6
+  drift:   air arp four offs deep hint prog=main arp.hicut=2000>4500 pad.hicut=4000>8000 lead.level=-6>-3
   build:   air arp four offs walk prog=lift x2 arp.hicut=4500>16000 pad.hicut=8000>16000 hat.level=-3>3 end=rise
-  peak:    air arp glint four offs_busy clicks walk tune prog=main x2 start=hit
-  breakdn: air arp deep sigh prog=lift x2 arp.hicut=9000>600 arp.level=0>-8 pad.reverb=0.5>0.8
-  rebuild: air arp four offs deep sigh prog=lift x2 arp.hicut=600>16000 arp.level=-8>2 kick.level=-8>0 hat.level=-8>3 end=rise
-  peak2:   air arp_hi glint four offs_busy clicks shimmer walk tune_high prog=main x2 start=hit
-  after:   air arp four offs deep hint prog=main x2 arp.hicut=14000>1800 hat.level=3>-8 lead.level=-4
-  outro:   air arp deep prog=main x2 arp.hicut=1800>350 arp.level=0>-14 pad.level=0>-5 bass.level=-3>-10
-  home:    home_ pad.level=-5>-24 arp.hicut=500 arp.level=-10
+  peak:    air arp glint four offs_busy clicks walk tune prog=main start=hit
+  peakb:   air arp glint four offs_busy clicks walk tune_again prog=main lead.delay=0.35>0.5
+  breakdn: air arp_thin veil deep sigh prog=lift arp.hicut=9000>600 arp.level=0>-8 pad.reverb=0.5>0.8
+  rebuild: air arp four offs deep sigh_rise prog=lift arp.hicut=600>16000 arp.level=-8>2 kick.level=-8>0 hat.level=-8>3 end=rise
+  peak2:   air arp_hi glint_wide four offs_busy clicks shimmer walk tune_high prog=main start=hit
+  peak2b:  air arp_hi glint_wide four offs_busy clicks shimmer walk tune_high_again prog=main lead.delay=0.35>0.55
+  after:   air arp four offs deep hint_late prog=main arp.hicut=14000>1800 hat.level=3>-8 lead.level=-3>-6
+  outro:   air arp_thin deep prog=main x2 arp.hicut=1800>350 arp.level=0>-14 pad.level=0>-5 bass.level=-3>-10
+  home:    home_ prog=resolve pad.level=-5>-24 arp.hicut=500 arp.level=-10 glint.level=-4 lead.level=-6

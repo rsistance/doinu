@@ -19,6 +19,7 @@ inst brush  snare.brush  level=-5 pan=0.15 human=0.5 reverb=0.3
 prog dawn   Dmaj7 | Dmaj7 | Gmaj7 | Gmaj7
 prog light  Dmaj7 | Dmaj7 | Gmaj7 | Gmaj7 | Bm7 | Bm7 | Gmaj7 | Asus4
 prog lift   Em7 | Em7 | Bm7 | Bm7 | Gmaj7 | Gmaj7 | Asus4 | A
+prog home   Dmaj7 | Dmaj7 | Gmaj7 | Gmaj7 | Asus4 | Asus4 | D | D
 
 # --- beds --------------------------------------------------------------------
 pattern ground
@@ -30,68 +31,101 @@ pattern breath
 pattern wash
   pad    @ _ _ _ | _ _ _ _
 
+# follows the quicker chord change at the end of the light progression
+pattern wash_light from wash
+  pad    @ _ _ _ | _ _ _ _ | @ _ _ _ | _ _ _ _ | @ _ _ _ | _ _ _ _ | @ _ _ _ | @ _ _ _ vel=74>96
+
 pattern wash1
   pad    @ _ _ _
 
 pattern glow
-  halo   . . @3 _ | _ _ _ . | . . @1' _ | _ _ _ .
+  halo   . . @3 _ | _ _ _ . | . . @1' _ | _ _ _ . vel=70>88
+
+pattern glow_light from glow
+  halo   . . @3 _ | _ _ _ . | . . @1' _ | _ _ _ . | . . @3 _ | _ _ _ . | . . @1' _ | . . . . vel=68>90
 
 pattern floor
   bass   @1 _ _ _ | _ _ _ .
 
-pattern walk
-  bass   @1 _ _ _  _ _ @3 _ | @1 _ _ _  _ _ . .
+pattern floor_light from floor
+  bass   @1 _ _ _ | _ _ _ . | @1 _ _ _ | _ _ _ . | @1 _ _ _ | _ _ _ . | @1 _ _ _ | @1 _ _ . vel=84>98
 
-# --- the motif -----------------------------------------------------------------
+pattern walk
+  bass   @1 _ _ _  _ _ @3:74 _ | @1 _ _ _  _ _ . .
+
+# --- the motif: rise, lean, step back ------------------------------------------
 pattern bells_few
-  bell   3 . 5 . 1' _ _ .  | 7 _ _ . . . . .   | . . . . . . . .  | . . . . . . . .
-  bell   3 . 6 . 3' _ _ .  | . . . . . . . .   | . . . . . . . .  | 2' _ _ _ . . . .
+  bell   3 . 5:64 . 1'! _ _ . | 7 _ _ . . . . . | . . . . . . . . | . . . . . . . . | 3 . 6:66 . 3'! _ 2':68 . | 1' _ _ . . . . . | . . . . . . . . | 2' _ _ _ . . . . vel=64>86
+
+pattern bells_pulse from bells_few
+  bell   3 . 5:66 . 1'! _ _ . | 7 _ _ . 5:62 _ _ . | . . . . . . . . | . . . . . . . . | 1' . 6:66 . 3'! _ 2':70 . | 1' _ _ . . . . . | . . . . . . . . | 2' _ _ _ 1':64 _ _ . vel=68>88
+
+pattern bells_ebb from bells_few
+  bell   3 . 5:60 . 1'! _ _ . | 7 _ _ _ . . . . | . . . . . . . . | . . . . . . . . | 3 . 6:58 . 1' _ _ . | 6 _ _ _ . . . . | . . . . . . . . | 5 _ _ _ . . . . vel=84>56
 
 pattern bells
-  bell   3 . 5 . 1' _ _ .  | 7 _ _ . . . . .   | 3 . 6 . 1' _ 2' . | 6 _ _ . . . . .
-  bell   3 . 6 . 3' _ _ .  | 1' _ _ . 5 _ . .  | 6 . 1' . 3' _ _ . | 2' _ _ _ . . . .
+  bell   3 . 5:66 . 1'! _ _ . | 7 _ _ . . . . . | 3 . 6:68 . 1' _ 2':70 . | 6 _ _ . . . . . | 3 . 6:70 . 3'! _ 2':72 . | 1' _ _ . 5:66 _ . . | 6 . 1':72 . 3'! _ _ . | 2' _ _ _ . . . . vel=66>92
 
-pattern bells_var
-  bell   3 . 5 . 1' _ 2' . | 3' _ _ . 7 _ . .  | 3 . 6 . 1' _ 2' . | 3' _ 2' . 6 _ . .
-  bell   3 . 6 . 3' _ 2' . | 1' _ _ . 3' _ . . | 6 . 1' . 3' _ 2' _ | 5 _ 2' _ _ _ . .
+# the /2 notes answer only on the second time round
+pattern bells_drift from bells
+  bell   3 . 5:66 . 1'! _ _ . | 7 _ _ . . . 5/2:60 . | 1' . 6:66 . 3 _ _ . | 4 _ _ . . . . . | 3 . 6:70 . 3'! _ 2':72 . | 1' _ _ . . . . . | 6 . 1':72 . 3'! _ _ . | 2' _ _ _ . . 1'/2:62 . vel=70>94
+
+# the peak: the only time the tune climbs to the high fourth
+pattern bells_var from bells
+  bell   3 . 5:72 . 1' _ 2':76 . | 3'! _ _ . 7 _ . . | 3 . 6:72 . 1' _ 2':76 . | 3' _ 2':74 . 6 _ . . | 3 . 6:76 . 3'! _ 2':78 . | 1' _ _ . . . . . | 1' . 3':80 . 4'! _ 3':78 . | 2' _ _ _ . . . . vel=72>100
 
 pattern bells_lift
-  bell   2 . 4 . 6 _ _ .   | 1' _ _ . . . . .  | 3 . 6 . 1' _ _ .  | 3' _ _ . . . . .
-  bell   6 . 1' . 3' _ _ . | 1' _ 6 _ _ . . .  | 5 . 2' . 1' _ _ . | 7 _ 2' _ _ _ . .
+  bell   2 . 4:66 . 6 _ _ . | 1' _ _ . . . . . | 3 . 6:68 . 1' _ _ . | 3'! _ _ . . . . . | 1' . 2':70 . 3'! _ _ . | 1' _ _ . 6:66 _ . . | 5 . 2':70 . 1' _ _ . | 7 _ _ _ _ _ . . vel=68>90
 
-pattern bells_last
-  bell   3 . 5 . 1' _ _ .  | 7 _ _ . . . . .   | 3 . 6 . 1' _ _ .  | . . . . . . . .
+pattern bells_hush from bells_lift
+  bell   2 . 4:60 . 6! _ _ . | . . . . . . . . | 3 . 6:62 . 1' _ _ . | . . . . . . . . | 6 . 1':62 . 3'! _ _ . | 1' _ _ _ . . . . | 2' _ _ _ 1':60 _ _ . | 7 _ _ _ . . . . vel=60>80
+
+pattern bells_last from bells_few
+  bell   3 . 5:58 . 1'! _ _ . | 7 _ _ _ . . . . | 3 . 6:56 . 1' _ _ . | . . . . . . . . | 2' _ _ _ 1':56 _ _ . | . . . . . . . . | 1' _ _ _ _ _ _ _ | _ _ _ _ . . . . vel=76>54
 
 # --- harp ----------------------------------------------------------------------
 pattern strings
-  harp   . . @1 . @3 . @2' . | @4 _ . . . . . .
+  harp   . . @1 . @3 . @2' . | @4! _ . . . . . . vel=60>84
+
+pattern strings2 from strings
+  harp   . . @1 . @3 . @4! . | @2' _ . . . . . . vel=64>86
 
 pattern arps
-  harp   @1 . @3 . @2' . @3 . | @4 . @3 . @2' _ . .
+  harp   x . x . x . x . | x . x . x _ . . arp=updown octaves=2 vel=62>88
+
+# one slow rolled chord every two bars
+pattern rolled
+  harp   @ _ _ _ | _ _ . . strum=0.6 vel=72
+
+pattern farewell
+  harp   @ _ _ _ | _ _ _ _ strum=0.8 vel=66
 
 # --- restrained drums ------------------------------------------------------------
 pattern heart
-  kick   x..o .... x..o ....
+  kick   x..o .... x..o ..o/4 .
 
-pattern heart2
-  kick   x..o .... x..o ..o.
+pattern heart2 from heart
+  kick   x..o .... x..o o/4 . o .
 
 pattern brushes
-  hat    ..x. ..o. ..x. ..o.
-  brush  .... o... .... o...
+  hat    ..x. ..o. ..x. ..o?40 .
+  brush  .... o... .... o..o/4
 
-pattern brushes2
-  hat    ..x. ..xo ..x. o.xo
-  brush  .... x... .... x..o
+pattern brushes2 from brushes
+  hat    o(3,8) x(3,8,2)
+  brush  .... x... .... x..o/2
+
+pattern sigh
+  brush  .... .... .o.o .oo.
 
 song
   dark:    ground breath wash prog=dawn x2 pad.hicut=250>1200 pad.level=-12>-3
-  first:   ground breath wash bells_few prog=light pad.hicut=1200>3000 bell.level=-6>0
-  swell:   wash glow floor bells prog=light pad.hicut=3000>7000 bass.level=-14>-2 halo.level=-10>0
+  first:   ground breath wash_light bells_few prog=light pad.hicut=1200>3000 bell.level=-6>0
+  swell:   wash_light glow_light floor_light bells prog=light pad.hicut=3000>7000 bass.level=-14>-2 halo.level=-10>0
   turn:    wash1 glow floor bells_lift strings prog=lift harp.level=-8>0 pad.hicut=7000>4000
-  pulse:   heart wash glow floor bells_few strings prog=light kick.level=-14>0 pad.hicut=4000>6000
-  drift:   heart brushes wash glow walk bells strings prog=light x2 hat.level=-12>0 brush.level=-12>0 pad.hicut=6000>8000
-  hush:    breath wash1 glow floor bells_lift strings prog=lift pad.hicut=6000>1500 halo.level=0>-6 wind.level=-10>0
-  beacon:  heart2 brushes2 wash glow walk bells_var arps prog=light x2 pad.hicut=1500>9000 halo.level=-6>1
-  ebb:     heart wash glow floor bells_few strings prog=light kick.level=0>-18 pad.hicut=9000>2500 harp.level=0>-8
-  dusk:    ground breath wash bells_last prog=dawn x2 pad.level=0>-14 pad.hicut=2500>500 bell.reverb=0.6>0.95
+  pulse:   heart wash_light glow_light floor_light bells_pulse strings prog=light kick.level=-14>0 pad.hicut=4000>6000
+  drift:   heart brushes wash_light glow_light walk bells_drift strings2 prog=light x2 hat.level=-12>0 brush.level=-12>0 pad.hicut=6000>8000 end=sigh
+  hush:    breath wash1 glow floor bells_hush rolled prog=lift pad.hicut=6000>1500 halo.level=0>-6 wind.level=-10>0
+  beacon:  heart2 brushes2 wash_light glow_light walk bells_var arps prog=light x2 pad.hicut=1500>9000 halo.level=-6>1
+  ebb:     heart wash_light glow_light floor_light bells_ebb strings prog=light kick.level=0>-18 pad.hicut=9000>2500 harp.level=0>-8
+  dusk:    ground breath wash bells_last prog=home pad.level=0>-14 pad.hicut=2500>500 bell.reverb=0.6>0.95 end=farewell
