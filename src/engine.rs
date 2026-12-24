@@ -21,6 +21,8 @@ pub const VOICES: usize = 72;
 const BLOCK: usize = 64;
 const STRING_LEN: usize = 4096;
 const PENDING: usize = 256;
+const RNG_SEED: u32 = 0x00D0_1A11;
+const FATE_SEED: u32 = 0x0FA7_E5ED;
 const VOICES_PER_CHANNEL: usize = 12;
 /// Gate of a note held by hand: longer than anyone holds a key.
 const HELD: i64 = i64::MAX / 2;
@@ -496,6 +498,16 @@ impl Strip {
             gain: 0.0,
         }
     }
+
+    fn reset(&mut self, sr: f32) {
+        self.locut = [Svf::default(); 2];
+        self.hicut = [Svf::default(); 2];
+        self.chorus.reset(sr);
+        self.crusher = Crusher::default();
+        self.eq = Eq::new(sr);
+        self.comp = Comp::new();
+        (self.duck, self.last_pitch, self.gain) = (0.0, 60.0, 0.0);
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -602,6 +614,8 @@ pub struct Engine {
     finished: bool,
 
     preview: Option<Box<Channel>>,
+    /// Leave the master compressor and limiter out.
+    open_master: bool,
     shared: Arc<Shared>,
     scope_count: u32,
     taps: Option<Box<Taps>>,
@@ -631,8 +645,8 @@ impl Engine {
             delay: PingPong::new(sr),
             glue: Glue::new(sr),
             limiter: Limiter::new(sr),
-            rng: Rng::new(0x00D0_1A11),
-            fate: Rng::new(0x0FA7_E5ED),
+            rng: Rng::new(RNG_SEED),
+            fate: Rng::new(FATE_SEED),
             age: 0,
             mutes: 0,
             playing: false,
@@ -643,6 +657,7 @@ impl Engine {
             pending: Vec::with_capacity(PENDING),
             finished: false,
             preview: None,
+            open_master: false,
             shared,
             scope_count: 0,
             taps: None,
@@ -654,6 +669,52 @@ impl Engine {
 
     pub fn sample_rate(&self) -> f32 {
         self.sr
+    }
+
+    /// Hand the sound over before the master chain, for a host that mixes
+    /// it with others. Also spares the limiter's delay.
+    pub fn open_master(&mut self) {
+        self.open_master = true;
+    }
+
+    /// Back to silence and to the state after `new`, with the same program.
+    /// Does not allocate.
+    pub fn reset(&mut self) {
+        self.stop();
+        for v in &mut self.voices {
+            v.core = Core::Idle;
+            v.cutting = false;
+        }
+        for s in &mut self.strips {
+            s.reset(self.sr);
+        }
+        self.reverb.reset();
+        self.delay.clear();
+        self.glue = Glue::new(self.sr);
+        self.limiter = Limiter::new(self.sr);
+        (self.rng, self.fate) = (Rng::new(RNG_SEED), Rng::new(FATE_SEED));
+        self.age = 0;
+        self.pending.clear();
+        self.finished = false;
+    }
+
+    /// Change a channel of the loaded program in place. `None` while someone
+    /// else holds the program too.
+    pub fn channel_mut(&mut self, chan: usize) -> Option<&mut Channel> {
+        Arc::get_mut(&mut self.program)?.channels.get_mut(chan)
+    }
+
+    /// Follow a host's tempo.
+    pub fn set_bpm(&mut self, bpm: f32) {
+        if self.program.bpm == bpm {
+            return;
+        }
+        if let Some(p) = Arc::get_mut(&mut self.program) {
+            p.bpm = bpm;
+            let feedback = p.fx.delay_feedback;
+            let seconds = self.delay_seconds();
+            self.delay.configure(seconds, feedback, self.sr);
+        }
     }
 
     /// Measure every channel and the master from now on. Allocates; call
@@ -836,8 +897,10 @@ impl Engine {
 
     /// A key goes down: the note sounds until [`Self::note_off`].
     pub fn note_on(&mut self, chan: usize, pitch: f32, vel: f32) {
+        // Played legato, a mono sound slides, as an overlap does in a song.
+        let glide = (self.voices.iter()).any(|v| v.active() && v.chan == chan && !v.released);
         if chan < self.program.channels.len() {
-            self.start_voice(chan, pitch, vel, HELD, false);
+            self.start_voice(chan, pitch, vel, HELD, glide);
         }
     }
 
@@ -1353,8 +1416,12 @@ impl Engine {
                     cap.delay.extend([dl * master, dr * master]);
                 }
             }
-            let (l, r) = self.glue.process(l, r);
-            let (l, r) = self.limiter.process(l, r);
+            let (l, r) = if self.open_master {
+                (l, r)
+            } else {
+                let (l, r) = self.glue.process(l, r);
+                self.limiter.process(l, r)
+            };
             if let Some(t) = self.taps.as_mut() {
                 t.master.push(l, r);
             }

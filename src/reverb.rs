@@ -30,9 +30,16 @@ pub struct Reverb {
     predelay: f32,
 }
 
+const MOTION_SEED: u32 = 0x5EED_1234;
+
+/// The slow drift of one delay line.
+fn motion(i: usize, sr: f32, rng: &mut Rng) -> Lfo {
+    Lfo::new(0.07 + 0.033 * i as f32, sr, rng.unit())
+}
+
 impl Reverb {
     pub fn new(sr: f32) -> Self {
-        let mut rng = Rng::new(0x5EED_1234);
+        let mut rng = Rng::new(MOTION_SEED);
         let scale = sr / 44100.0;
         let max = (BASE_DELAYS[1] * scale * 4.0) as usize + 64;
         let mut r = Self {
@@ -40,9 +47,7 @@ impl Reverb {
             delays: [0.0; LINES],
             damp: [OnePole::default(); LINES],
             low_cut: [OnePole::default(); LINES],
-            mod_lfo: (0..LINES)
-                .map(|i| Lfo::new(0.07 + 0.033 * i as f32, sr, rng.unit()))
-                .collect(),
+            mod_lfo: (0..LINES).map(|i| motion(i, sr, &mut rng)).collect(),
             diffusers_l: DIFFUSER_DELAYS
                 .iter()
                 .map(|d| Allpass::new((*d as f32 * scale) as usize, 0.625))
@@ -92,6 +97,15 @@ impl Reverb {
         self.damp.iter_mut().for_each(OnePole::clear);
         self.low_cut.iter_mut().for_each(OnePole::clear);
         self.pre.clear();
+    }
+
+    /// Empty, with its slow movement back at the start. Does not allocate.
+    pub fn reset(&mut self) {
+        self.clear();
+        let mut rng = Rng::new(MOTION_SEED);
+        for (i, lfo) in self.mod_lfo.iter_mut().enumerate() {
+            *lfo = motion(i, self.sr, &mut rng);
+        }
     }
 
     /// Wet signal only; the caller owns the dry path.

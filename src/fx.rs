@@ -49,6 +49,14 @@ impl PingPong {
     pub fn clear(&mut self) {
         self.l.clear();
         self.r.clear();
+        for f in [
+            &mut self.damp_l,
+            &mut self.damp_r,
+            &mut self.low_l,
+            &mut self.low_r,
+        ] {
+            f.clear();
+        }
         self.samples = self.target;
     }
 
@@ -84,12 +92,22 @@ pub struct Chorus {
 }
 
 impl Chorus {
+    fn lfos(sr: f32) -> (Lfo, Lfo) {
+        (Lfo::new(0.33, sr, 0.0), Lfo::new(0.47, sr, 0.25))
+    }
+
+    /// As new, without allocating.
+    pub fn reset(&mut self, sr: f32) {
+        self.clear();
+        (self.lfo_a, self.lfo_b) = Self::lfos(sr);
+    }
+
     pub fn new(sr: f32) -> Self {
         Self {
             l: DelayLine::new((sr * 0.05) as usize),
             r: DelayLine::new((sr * 0.05) as usize),
-            lfo_a: Lfo::new(0.33, sr, 0.0),
-            lfo_b: Lfo::new(0.47, sr, 0.25),
+            lfo_a: Self::lfos(sr).0,
+            lfo_b: Self::lfos(sr).1,
             base: sr * 0.012,
             depth: sr * 0.0035,
         }
