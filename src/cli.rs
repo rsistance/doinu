@@ -58,6 +58,8 @@ doinu — a terminal tracker and agentic music station
   doinu chop FILE.wav [--slices N] [-o DIR]
                             cut a recording into separate WAV files: at its
                             hits, or into N equal parts
+  doinu devices             list sound cards and MIDI keyboards; choose them in the
+                            tracker (⚙, ctrl-a)
   doinu packs               list free sample packs and which are installed
   doinu packs get NAME… | --starter | --all
                             download packs into ~/.doinu/samples
@@ -424,6 +426,33 @@ fn export_cmd(path: &Path, args: BounceArgs) -> Result<i32> {
         dir.display()
     );
     print_master(&e.bounce);
+    Ok(0)
+}
+
+fn devices_cmd() -> Result<i32> {
+    use crate::devices::{Prefs, outputs};
+    let prefs = Prefs::load();
+    let mark = |on: bool| if on { "✓" } else { " " };
+    println!("sound cards");
+    for (i, name) in outputs().iter().enumerate() {
+        let on = prefs.output.as_ref().map_or(i == 0, |o| o == name);
+        println!("  {} {name}", mark(on));
+    }
+    println!("MIDI keyboards");
+    let inputs = crate::live::inputs();
+    for name in &inputs {
+        let on = !prefs.midi_off && prefs.midi.as_ref().is_none_or(|m| m == name);
+        println!("  {} {name}", mark(on));
+    }
+    if inputs.is_empty() {
+        println!("    none connected");
+    }
+    println!(
+        "buffer: {}",
+        prefs
+            .buffer
+            .map_or("the device's own size".into(), |b| format!("{b} frames"))
+    );
     Ok(0)
 }
 
@@ -894,7 +923,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 
 fn play(path: &Path, watch: bool) -> Result<i32> {
     let song = load_checked(path)?;
-    let mut audio = Audio::start()?;
+    let mut audio = Audio::start(&crate::devices::Prefs::load())?;
     let mut program = Arc::new(compile(&song));
     audio.send(Cmd::Load(Arc::clone(&program)));
     audio.send(Cmd::Play {
@@ -1014,6 +1043,7 @@ pub fn run(args: &[String]) -> Result<i32> {
             args.iter().any(|a| a == "--polish"),
         ),
         Some("stems") => stems_cmd(&path_arg(1)?, bounce_args("stems", &args[2..])?),
+        Some("devices") => devices_cmd(),
         Some("sample") => sample_cmd(&path_arg(1)?),
         Some("chop") => chop_cmd(
             &path_arg(1)?,
