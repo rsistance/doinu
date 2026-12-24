@@ -123,6 +123,8 @@ under the pointer does.
   to click on and off; pitched parts get a piano roll whose upper rows are
   the scale and whose lower rows follow the chords.
 - **Mixer**: a fader, meter, mute and solo per instrument.
+- **Strip**: the selected instrument's equaliser with its curve, its
+  compressor with a gain-reduction meter, and which instrument ducks it.
 - **Instrument**: the selected instrument's knobs, each with a line saying
   what it does, and a button to change its sound.
 - The list on the left auditions a sound on click and adds it as a track.
@@ -173,8 +175,6 @@ engine plays your own.
 - Splitting an existing recording into stems, time-stretching a sample
   without changing its pitch.
 - MIDI in: a keyboard or controller. Choosing the audio device.
-- An equaliser and compressor on each instrument; ducking keyed by anything
-  but a kick.
 - Audio files other than WAV.
 - First and second endings; tempo that glides from one value to another.
 

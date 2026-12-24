@@ -296,7 +296,7 @@ mod tests {
 
     /// Everything that used to make stems differ from the mix: ducking,
     /// chance, humanised timing, choke groups, noise, sends that move.
-    const HARD: &str = "bpm 140\nswing 0.6\ninst k kick.909\ninst h hat.closed human=1 reverb=0.3\ninst o hat.open\ninst b bass.reese duck=0.9 delay=0.3\ninst p pad.warm reverb=0.6\ninst idle lead.saw\npattern a\n  k x . x .\n  h x?50 x?50 x?50 x?50 x x?50 x x?30\n  o . . x?60 .\n  b 1 3?50 5 1'\n  p @ _ . .\nsong\n  one: a x2\n  two: a x2 p.reverb=0>0.9 b.level=0>-40\n";
+    const HARD: &str = "bpm 140\nswing 0.6\ninst k kick.909\ninst h hat.closed human=1 reverb=0.3\ninst o hat.open\ninst b bass.reese duck=0.9 delay=0.3 eqlow=4 eqmid=-6 eqfreq=400\ninst p pad.warm reverb=0.6 comp=-24 makeup=3 duck=0.8 duckby=o duckrel=300\ninst idle lead.saw\npattern a\n  k x . x .\n  h x?50 x?50 x?50 x?50 x x?50 x x?30\n  o . . x?60 .\n  b 1 3?50 5 1'\n  p @ _ . .\nsong\n  one: a x2\n  two: a x2 p.reverb=0>0.9 b.level=0>-40\n";
 
     fn temp(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("doinu-{name}-{}", std::process::id()))
@@ -448,5 +448,26 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn any_instrument_can_duck_another() {
+        let level = |opts: &str| {
+            let song = load(&format!("bpm 60\ninst c clap.808 level=-40 human=0\ninst p pad.warm reverb=0 human=0 {opts}\npattern a\n  c . . x .\n  p 1\n")).unwrap();
+            let mix = Bounce::new(&song, Settings::default()).unwrap().mix;
+            // Just before the clap, just after it, and a second later.
+            [1.8f32, 2.06, 2.9].map(|t| {
+                let i = (t * 48_000.0) as usize * 2;
+                let e: f32 = mix[i..i + 9600].iter().map(|x| x * x).sum();
+                (e / 9600.0).sqrt()
+            })
+        };
+        let [before, during, after] = level("duck=0.9 duckby=c duckrel=300");
+        let [plain_before, plain_during, plain_after] = level("duck=0.9");
+        assert!((before / plain_before - 1.0).abs() < 0.05);
+        assert!(during < plain_during * 0.5, "{during} {plain_during}");
+        assert!(after > plain_after * 0.8, "{after} {plain_after}");
+        let bad = load("inst p pad.warm duckby=p\npattern a\n  p 1\n").unwrap_err();
+        assert!(bad[0].message.contains("cannot duck itself"), "{bad:?}");
     }
 }

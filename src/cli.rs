@@ -751,18 +751,7 @@ pub fn sounds_text(query: Option<&str>) -> String {
         }
         writeln!(o, "\nmixer (every instrument)").ok();
         for (name, lo, hi, help) in CHANNEL_KNOBS {
-            let value = match *name {
-                "level" => 0.0,
-                "reverb" => sound.reverb,
-                "delay" => sound.delay,
-                "duck" => sound.duck,
-                "oct" => sound.octave as f32,
-                "gate" => 1.0,
-                "chorus" => sound.chorus,
-                "human" => 0.5,
-                "mono" => f32::from(u8::from(sound.mono)),
-                _ => 0.0,
-            };
+            let value = sounds::channel_default(name, sound);
             writeln!(
                 o,
                 "  {:<9} {:<7} {}..{}  {}",
@@ -774,6 +763,11 @@ pub fn sounds_text(query: Option<&str>) -> String {
             )
             .ok();
         }
+        writeln!(
+            o,
+            "  duckby=NAME  the instrument that ducks this one; any kick when left out"
+        )
+        .ok();
         writeln!(
             o,
             "\nmix level before `level`: {} dB (set by its role)",

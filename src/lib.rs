@@ -25,6 +25,7 @@ pub mod parse;
 pub mod render;
 pub mod reverb;
 pub mod sounds;
+pub mod strip;
 pub mod synth;
 pub mod theory;
 pub mod tui;

@@ -192,6 +192,9 @@ pub fn write(song: &Song) -> String {
         for (k, v) in &i.opts {
             write!(line, " {k}={}", number(*v)).ok();
         }
+        if let Some(by) = &i.duck_by {
+            write!(line, " duckby={by}").ok();
+        }
         writeln!(o, "{}", line.trim_end()).ok();
     }
 

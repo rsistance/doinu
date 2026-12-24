@@ -73,6 +73,7 @@ pub fn add_track(song: &mut Song, sound: &Sound) -> usize {
         name,
         sound: sound.name.to_string(),
         opts: Vec::new(),
+        duck_by: None,
         comments: Vec::new(),
         line: 0,
     });
@@ -96,6 +97,11 @@ pub fn remove_track(song: &mut Song, track: usize) {
         .map(|p| p.name.clone())
         .collect();
     song.patterns.retain(|p| !p.lanes.is_empty());
+    for i in &mut song.insts {
+        if i.duck_by.as_ref() == Some(&name) {
+            i.duck_by = None;
+        }
+    }
     for row in &mut song.rows {
         row.mutes.retain(|m| *m != name);
         row.sweeps.retain(|s| s.inst != name);

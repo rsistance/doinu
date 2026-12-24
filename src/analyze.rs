@@ -715,6 +715,15 @@ pub fn mix_warnings(program: &Program, r: &Rendered) -> Vec<String> {
         if under < -34.0 && peak_under < -26.0 {
             w.push(format!("`{}` is buried: {:.0} dB under the loudest instrument. Raise its `level` by 6 or so", c.name, -under));
         }
+        if c.compressed > 15.0 {
+            w.push(format!("the compressor on `{}` takes off up to {:.0} dB, which flattens it: raise `comp` or lower `ratio`", c.name, c.compressed));
+        }
+        if ch.comp.threshold < 0.0 && c.compressed < 0.05 {
+            w.push(format!(
+                "the compressor on `{}` never works: lower `comp`",
+                c.name
+            ));
+        }
         if c.of_mix > 0.75 && r.channels.len() > 2 {
             w.push(format!("`{}` carries {:.0}% of the energy and masks everything else: lower its `level` by 3–6", c.name, c.of_mix * 100.0));
         }
@@ -816,6 +825,13 @@ pub fn mix_report(program: &Program, r: &Rendered) -> String {
             pct(&c.shares)
         )
         .ok();
+    }
+    let squeezed: Vec<String> = (r.channels.iter())
+        .filter(|c| c.compressed > 0.05)
+        .map(|c| format!("{} {:.1} dB", c.name, c.compressed))
+        .collect();
+    if !squeezed.is_empty() {
+        writeln!(o, "\ncompressors take off up to: {}", squeezed.join(", ")).ok();
     }
     if !r.sections.is_empty() {
         writeln!(o, "\nsections               length  RMS dB  peak dB").ok();
