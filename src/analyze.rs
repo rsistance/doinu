@@ -770,6 +770,12 @@ pub fn mix_report(program: &Program, r: &Rendered) -> String {
     .ok();
     writeln!(
         o,
+        "loudness {}",
+        crate::export::loudness_text(&crate::meter::measure(&r.samples, r.rate))
+    )
+    .ok();
+    writeln!(
+        o,
         "master chain: compressor up to {:.1} dB, limiter up to {:.1} dB ({:.0}% of the time)",
         -gain_to_db(r.gain_reduction.0),
         -gain_to_db(r.gain_reduction.1),

@@ -71,11 +71,16 @@ song
   the mix and spectrum, loudness per section, and mix notes in plain words.
 - **`doinu play FILE --watch`** and the tracker both reload the file when it
   changes, so an agent edits while a person listens.
-- **`doinu stems FILE`** bounces drums, bass, chords and melody to separate
-  WAV files of one length (`--each`: one per instrument), the way a stem
-  splitter hands a track back — here they come from the source, not from a
-  guess. Each stem passes through the song's own effects and master, so
-  together they are close to the mix, not identical to it.
+- **`doinu export FILE`** writes a folder a DAW session can start from: the
+  finished mix, the mix before mastering, a stem per instrument with reverb
+  and delay on their own, a MIDI file (a track per instrument, tempo map,
+  sections as markers) and a sheet with tempo, key, chords and bar numbers.
+- **`doinu stems FILE`** bounces drums, bass, chords and melody (`--each`: one
+  per instrument). Stems are recorded from the same performance as the mix and
+  go through the same mastering gain, so on separate tracks they add up to it.
+- **Delivery settings** on `render`, `stems` and `export`: `--lufs -14` masters
+  to a loudness, `--ceiling -1` caps the true peak, `--bits 16|24|32f`,
+  `--rate 44100|48000|88200|96000`. Loudness is measured to ITU-R BS.1770.
 - **Samples.** `inst brk sample:break.wav bars=2 slices=8` loads a WAV, fits
   it to the tempo and cuts it into eight slices that a lane replays by
   number; `tuned:` plays a recording as notes. `doinu sample FILE.wav`
@@ -144,7 +149,7 @@ under the pointer does.
   driven by the music — smoke, a vortex, embers, a turning seal, ink in
   water. Each frame is the last one bent and dimmed, the way the old
   media-player visualisers worked. Click for the next one.
-- **Export** (`ctrl-e`) writes the mix and its stems beside the song.
+- **Export** (`ctrl-e`) writes the mix, stems and MIDI beside the song.
 - `space` plays, `tab` changes tab, `ctrl-s` saves, `ctrl-z` undoes, `?`
   lists the rest. A four-step welcome opens on start (`w` shows it again).
 
@@ -168,7 +173,10 @@ engine plays your own.
   cutoff or FM amount cannot yet), and curves other than a straight ramp.
 - Splitting an existing recording into stems, time-stretching a sample
   without changing its pitch.
-- Audio files other than WAV, MIDI in and out.
+- MIDI in: a keyboard or controller. Choosing the audio device.
+- An equaliser and compressor on each instrument; ducking keyed by anything
+  but a kick.
+- Audio files other than WAV.
 - First and second endings; tempo that glides from one value to another.
 
 The DSP primitives, the reverb and the chord tables began in
