@@ -18,6 +18,7 @@ pub mod dsp;
 pub mod engine;
 pub mod export;
 pub mod fx;
+pub mod instrument;
 pub mod live;
 pub mod master;
 pub mod meter;

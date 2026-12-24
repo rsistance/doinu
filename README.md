@@ -79,6 +79,11 @@ song
 - **`doinu stems FILE`** bounces drums, bass, chords and melody (`--each`: one
   per instrument). Stems are recorded from the same performance as the mix and
   go through the same mastering gain, so on separate tracks they add up to it.
+- **The sounds as a plugin.** `plugin/bundle.sh --install` builds a CLAP
+  instrument for Bitwig, Reaper, Studio One and other hosts that load CLAP
+  (Ableton Live and Logic do not): every built-in sound, its own knobs, the
+  channel strip, all open to automation. It plays before doinu's master chain,
+  so the studio does the mastering.
 - **Delivery settings** on `render`, `stems` and `export`: `--lufs -14` masters
   to a loudness, `--ceiling -1` caps the true peak, `--bits 16|24|32f`,
   `--rate 44100|48000|88200|96000`. Loudness is measured to ITU-R BS.1770.

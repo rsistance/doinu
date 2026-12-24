@@ -1,0 +1,27 @@
+[package]
+name = "doinu-clap"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "doinu's sounds as a CLAP instrument plugin"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+# The tests live in clap-validator; the instrument itself is tested in doinu.
+test = false
+doctest = false
+
+[dependencies]
+clap-sys = "0.6.0"
+doinu = { path = ".." }
+rtrb = "0.4.1"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "warn"
+let_underscore_must_use = "warn"

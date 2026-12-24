@@ -56,23 +56,8 @@ impl Router {
         };
         let key = usize::from(a);
         match status {
-            0x90 if b > 0 => {
-                // The same key again without a release in between.
-                self.release(key, out);
-                self.sounding[key] = Some(chan);
-                out(LiveNote::On {
-                    chan,
-                    pitch: a,
-                    vel: f32::from(b) / 127.0,
-                });
-            }
-            0x80 | 0x90 => {
-                if self.pedal {
-                    self.waiting[key] = true;
-                } else {
-                    self.release(key, out);
-                }
-            }
+            0x90 if b > 0 => self.down(key, f32::from(b) / 127.0, chan, out),
+            0x80 | 0x90 => self.up(key, out),
             0xB0 if a == 64 => {
                 self.pedal = b >= 64;
                 if !self.pedal {
@@ -86,6 +71,33 @@ impl Router {
             // All sound off, all notes off.
             0xB0 if a == 120 || a == 123 => self.silence(out),
             _ => {}
+        }
+    }
+
+    /// A key goes down. Keys above 127 do not exist.
+    pub fn down(&mut self, key: usize, vel: f32, chan: usize, out: &mut impl FnMut(LiveNote)) {
+        if key >= 128 {
+            return;
+        }
+        // The same key again without a release in between.
+        self.release(key, out);
+        self.sounding[key] = Some(chan);
+        out(LiveNote::On {
+            chan,
+            pitch: key as u8,
+            vel,
+        });
+    }
+
+    /// A key comes up; the pedal may hold its note.
+    pub fn up(&mut self, key: usize, out: &mut impl FnMut(LiveNote)) {
+        if key >= 128 {
+            return;
+        }
+        if self.pedal {
+            self.waiting[key] = true;
+        } else {
+            self.release(key, out);
         }
     }
 
