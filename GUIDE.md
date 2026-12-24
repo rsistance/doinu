@@ -280,18 +280,25 @@ song
 introduce parts one at a time, drop the drums for a breakdown, bring
 everything back.
 
-`INSTRUMENT.KNOB=FROM>TO` moves a mixer knob across the section — across
-all its repeats, so `x4` makes one long sweep. One number holds the knob
-there for the section. The knobs are `level`, `hicut`, `locut`, `reverb`,
-`delay` and `pan`. This is how a track breathes:
+`INSTRUMENT.KNOB=FROM>TO` moves a knob across the section — across all its
+repeats, so `x4` makes one long sweep. One number holds the knob there for the
+section. Mixer knobs: `level`, `hicut`, `locut`, `reverb`, `delay`, `pan`,
+`duck`, `crush`, `chorus`. The sound's own knobs move too — `cutoff`, `res`,
+`drive`, `decay`, `wobble` and whatever else `doinu sounds NAME` lists — which
+is how an acid line opens or a pad blooms. This is how a track breathes:
 
 ```
 song
   intro:  chords         prog=main x2 pad.hicut=400            # muffled
-  build:  chords bass    prog=main x4 pad.hicut=400>12000 bass.level=-18>0 end=lift
-  drop:   beat chords bass lead prog=main x4
+  build:  chords bass    prog=main x4 bass.cutoff=0.2>0.7:slow bass.level=-18>0 end=lift
+  drop:   beat chords bass lead prog=main x4 bass.cutoff=0.4>0.8>0.4:smooth
   out:    chords         prog=main x2 pad.level=0>-30 pad.reverb=0.3>0.9
 ```
+
+More values are points spread evenly over the section. A curve at the end says
+how the knob gets from one to the next: `:line` (the default), `:slow` starts
+gently, `:fast` leaves at once, `:smooth` eases both ends, `:step` jumps from
+value to value.
 
 `bpm=N` gives one section its own tempo — a slow intro, a half-time break, a
 faster last chorus. Sections without it follow the song's `bpm`.

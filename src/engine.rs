@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::dsp::{Rng, Svf, decay_coef};
 use crate::fx::{BandMeter, Chorus, Crusher, Glue, Limiter, PingPong};
+use crate::model::Curve;
 use crate::reverb::Reverb;
 use crate::sounds::Role;
 use crate::synth::{Core, Patch, Strike};
@@ -113,15 +114,51 @@ pub enum MoveKnob {
     Reverb,
     Delay,
     Pan,
+    Duck,
+    Crush,
+    Chorus,
+    /// A knob of the sound itself, by name.
+    Sound(&'static str),
 }
 
-/// A knob travelling from one value to another across a row.
-#[derive(Clone, Copy, Debug)]
+/// A knob travelling through some values across a row.
+#[derive(Clone, Debug)]
 pub struct Move {
     pub chan: u16,
     pub knob: MoveKnob,
-    pub from: f32,
-    pub to: f32,
+    /// Spread evenly over the row.
+    pub points: Vec<f32>,
+    pub curve: Curve,
+}
+
+impl Move {
+    /// The two points around `along` (0..1) and how far it is between them.
+    fn leg(&self, along: f32) -> (f32, f32, f32) {
+        let last = self.points.len().saturating_sub(1);
+        let x = along.clamp(0.0, 1.0) * last as f32;
+        let i = (x as usize).min(last.saturating_sub(1));
+        let at = |i: usize| self.points.get(i).copied().unwrap_or(0.0);
+        // The very end is the last point, whatever the curve.
+        let t = if along >= 1.0 {
+            1.0
+        } else {
+            self.curve.shape(x - i as f32)
+        };
+        (at(i), at((i + 1).min(last)), t)
+    }
+
+    fn line(&self, along: f32) -> f32 {
+        let (a, b, t) = self.leg(along);
+        a + (b - a) * t
+    }
+
+    /// Frequencies are heard as ratios, so they travel by ratio. `off` is
+    /// the frequency that stands for a filter being out of the way.
+    fn ratio(&self, along: f32, off: f32) -> f32 {
+        let (a, b, t) = self.leg(along);
+        let hz = |v: f32| if v > 0.0 { v } else { off };
+        hz(a) * (hz(b) / hz(a)).powf(t)
+    }
 }
 
 /// A channel's mixer settings at one moment.
@@ -133,6 +170,9 @@ struct Mix {
     delay: f32,
     locut: f32,
     hicut: f32,
+    duck: f32,
+    crush: f32,
+    chorus: f32,
 }
 
 /// A song compiled down to what the engine plays.
@@ -252,30 +292,67 @@ fn moved(ch: &Channel, index: usize, row: Option<&Row>, along: f32) -> Mix {
         delay: ch.delay,
         locut: ch.locut,
         hicut: ch.hicut,
+        duck: ch.duck,
+        crush: ch.crush,
+        chorus: ch.chorus,
     };
     let Some(row) = row else {
         return m;
     };
     for mv in row.moves.iter().filter(|mv| usize::from(mv.chan) == index) {
-        let line = mv.from + (mv.to - mv.from) * along;
-        // Frequencies are heard as ratios, so they travel along a curve.
-        let curve = |off: f32| {
-            let (a, b) = (
-                if mv.from > 0.0 { mv.from } else { off },
-                if mv.to > 0.0 { mv.to } else { off },
-            );
-            a * (b / a).powf(along)
-        };
         match mv.knob {
-            MoveKnob::Level => m.gain = ch.gain * crate::dsp::db_to_gain(line),
-            MoveKnob::Pan => m.pan = line,
-            MoveKnob::Reverb => m.reverb = line,
-            MoveKnob::Delay => m.delay = line,
-            MoveKnob::Hicut => m.hicut = curve(20_000.0),
-            MoveKnob::Locut => m.locut = curve(20.0),
+            MoveKnob::Level => m.gain = ch.gain * crate::dsp::db_to_gain(mv.line(along)),
+            MoveKnob::Pan => m.pan = mv.line(along),
+            MoveKnob::Reverb => m.reverb = mv.line(along),
+            MoveKnob::Delay => m.delay = mv.line(along),
+            MoveKnob::Hicut => m.hicut = mv.ratio(along, 20_000.0),
+            MoveKnob::Locut => m.locut = mv.ratio(along, 20.0),
+            MoveKnob::Duck => m.duck = mv.line(along),
+            MoveKnob::Crush => m.crush = mv.line(along),
+            MoveKnob::Chorus => m.chorus = mv.line(along),
+            MoveKnob::Sound(_) => {}
         }
     }
     m
+}
+
+/// The row whose moves apply now and how far through it the song is. Once
+/// the song has ended its last row stays where it arrived, so a fade-out
+/// holds while the tail rings.
+fn place(
+    program: &Program,
+    at: (usize, f64),
+    playing: bool,
+    finished: bool,
+) -> Option<(&Row, f32)> {
+    if !playing && !finished {
+        return None;
+    }
+    let row = program.rows.get(at.0)?;
+    let along = if finished {
+        1.0
+    } else {
+        (at.1 / row.beats.max(1e-9)).clamp(0.0, 1.0) as f32
+    };
+    Some((row, along))
+}
+
+/// A channel's sound with its knobs where the row has them now, or `None`
+/// when the row leaves them alone. The copy shares its sample data, so making
+/// and dropping it does not touch the heap.
+fn turned(program: &Program, row: &Row, chan: usize, along: f32) -> Option<Patch> {
+    let mut patch: Option<Patch> = None;
+    for mv in row.moves.iter().filter(|m| usize::from(m.chan) == chan) {
+        if let MoveKnob::Sound(name) = mv.knob {
+            if patch.is_none() {
+                patch = Some(program.channels.get(chan)?.patch.clone());
+            }
+            if let Some(p) = &mut patch {
+                p.turn(name, mv.line(along));
+            }
+        }
+    }
+    patch
 }
 
 /// Non-negative floats order the same as their bits, so a peak hold is one
@@ -748,12 +825,19 @@ impl Engine {
         }
 
         let slot = self.free_slot();
+        let turned = place(
+            &self.program,
+            (self.row, self.beat),
+            self.playing,
+            self.finished,
+        )
+        .and_then(|(row, along)| turned(&self.program, row, chan, along));
         let patch = if chan == MAX_CHANNELS {
             self.preview.as_deref().map(|c| &c.patch)
         } else {
             self.program.channels.get(chan).map(|c| &c.patch)
         };
-        let Some(patch) = patch else {
+        let Some(patch) = turned.as_ref().or(patch) else {
             return;
         };
         let strike = Strike {
@@ -938,6 +1022,19 @@ impl Engine {
         let fade_step = 1.0 / (0.004 * self.sr);
         let mut tmp_l = [0.0f32; BLOCK];
         let mut tmp_r = [0.0f32; BLOCK];
+        // Where the transport is in its row, for knobs that move across it.
+        let (playing_row, along) = match place(
+            &self.program,
+            (self.row, self.beat),
+            self.playing,
+            self.finished,
+        ) {
+            Some((row, along)) => (Some(row), along),
+            None => (None, 0.0),
+        };
+        let turned: [Option<Patch>; MAX_CHANNELS] = std::array::from_fn(|c| {
+            playing_row.and_then(|row| turned(&self.program, row, c, along))
+        });
         let program = &self.program;
         let preview = self.preview.as_deref();
         for v in &mut self.voices {
@@ -960,12 +1057,15 @@ impl Engine {
                     v.core.release();
                 }
             }
+            let patch = (turned.get(v.chan))
+                .and_then(Option::as_ref)
+                .unwrap_or(&ch.patch);
             let strip = &mut self.strips[v.chan];
             let alive = if v.cutting {
                 tmp_l[..n].fill(0.0);
                 tmp_r[..n].fill(0.0);
                 let alive = v.core.render(
-                    &ch.patch,
+                    patch,
                     self.sr,
                     &mut self.rng,
                     &mut v.string,
@@ -980,7 +1080,7 @@ impl Engine {
                 alive && v.fade > 0.0
             } else {
                 v.core.render(
-                    &ch.patch,
+                    patch,
                     self.sr,
                     &mut self.rng,
                     &mut v.string,
@@ -1000,22 +1100,6 @@ impl Engine {
         let mut del_l = [0.0f32; BLOCK];
         let mut del_r = [0.0f32; BLOCK];
         let duck_start = self.duck;
-        // Where the transport is in its row, for knobs that move across it.
-        // Once the song has ended its last row stays where it arrived, so a
-        // fade-out holds while the tail rings.
-        let playing_row = if self.playing || self.finished {
-            program.rows.get(self.row)
-        } else {
-            None
-        };
-        let along = if self.finished {
-            1.0
-        } else {
-            playing_row.map_or(0.0, |r| {
-                (self.beat / r.beats.max(1e-9)).clamp(0.0, 1.0) as f32
-            })
-        };
-
         for c in 0..=nch {
             let (ch, index) = if c == nch {
                 (preview, MAX_CHANNELS)
@@ -1061,14 +1145,14 @@ impl Engine {
                     l = strip.hicut[0].lowpass(l);
                     r = strip.hicut[1].lowpass(r);
                 }
-                if ch.crush > 0.0 {
-                    (l, r) = strip.crusher.process(l, r, ch.crush);
+                if ch_mix.crush > 0.0 {
+                    (l, r) = strip.crusher.process(l, r, ch_mix.crush);
                 }
-                if ch.chorus > 0.0 {
-                    (l, r) = strip.chorus.process(l, r, ch.chorus);
+                if ch_mix.chorus > 0.0 {
+                    (l, r) = strip.chorus.process(l, r, ch_mix.chorus);
                 }
                 strip.gain += gain_step;
-                let g = strip.gain * (1.0 - ch.duck * duck);
+                let g = strip.gain * (1.0 - ch_mix.duck * duck);
                 duck *= self.duck_coef;
                 l *= g * pl;
                 r *= g * pr;
@@ -1166,5 +1250,35 @@ impl Engine {
         }
         store_peak(&self.shared.master_peak[0], peak_l);
         store_peak(&self.shared.master_peak[1], peak_r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_move_passes_through_its_points() {
+        let mv = |points: &[f32], curve| Move {
+            chan: 0,
+            knob: MoveKnob::Level,
+            points: points.to_vec(),
+            curve,
+        };
+        for (_, name) in Curve::ALL {
+            let curve = Curve::ALL.iter().find(|c| c.1 == name).unwrap().0;
+            let m = mv(&[0.0, 10.0, 4.0], curve);
+            assert_eq!(
+                (m.line(0.0), m.line(0.5), m.line(1.0)),
+                (0.0, 10.0, 4.0),
+                "{name}"
+            );
+        }
+        assert_eq!(mv(&[7.0], Curve::Line).line(0.3), 7.0);
+        assert_eq!(mv(&[0.0, 10.0], Curve::Step).line(0.99), 0.0);
+        assert!(mv(&[0.0, 10.0], Curve::Slow).line(0.5) < 5.0);
+        assert!(mv(&[0.0, 10.0], Curve::Fast).line(0.5) > 5.0);
+        // Halfway from 100 Hz to 10 kHz is 1 kHz to the ear.
+        assert!((mv(&[100.0, 10_000.0], Curve::Line).ratio(0.5, 20.0) - 1000.0).abs() < 1.0);
     }
 }

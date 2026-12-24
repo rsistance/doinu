@@ -168,6 +168,8 @@ pub(crate) enum Target {
         min: f32,
         max: f32,
     },
+    /// A knob's value: opens the box that moves it across the section.
+    Motion(&'static str),
     MasterGain,
     /// Open the box that asks Claude for a song.
     Ask,
@@ -219,6 +221,8 @@ pub(crate) enum PromptKind {
     RenameTrack(usize),
     Title,
     Ask,
+    /// Move this knob of the selected instrument across the selected section.
+    Motion(&'static str),
 }
 
 #[derive(Clone, Debug)]
@@ -231,10 +235,10 @@ pub(crate) struct Prompt {
 impl Prompt {
     /// How much may be typed: a sentence for Claude, a word for a name.
     pub fn limit(&self) -> usize {
-        if self.kind == PromptKind::Ask {
-            400
-        } else {
-            40
+        match self.kind {
+            PromptKind::Ask => 400,
+            PromptKind::Motion(_) => 120,
+            _ => 40,
         }
     }
 }
@@ -1165,6 +1169,70 @@ impl App {
         self.changed();
     }
 
+    /// How the selected section moves a knob of the selected instrument.
+    pub fn motion(&self, knob: &str) -> Option<&crate::model::Sweep> {
+        let inst = &self.song.insts.get(self.track)?.name;
+        let row = self.song.rows.get(self.row)?;
+        row.sweeps
+            .iter()
+            .find(|s| s.inst == *inst && s.knob == knob)
+    }
+
+    fn open_motion(&mut self, knob: &'static str) {
+        let now = crate::write::number(self.knob_value(knob).unwrap_or(0.0));
+        let text = self
+            .motion(knob)
+            .map_or_else(|| format!("{now}>"), ToString::to_string);
+        self.open_prompt(
+            PromptKind::Motion(knob),
+            &format!("move {knob} over this section (0.2>0.9:slow)"),
+            text,
+        );
+    }
+
+    /// Hold or move a knob across the selected section; empty lets it go.
+    fn set_motion(&mut self, knob: &'static str, text: &str) {
+        let Some(inst) = self.song.insts.get(self.track).cloned() else {
+            return;
+        };
+        let sweep = if text.is_empty() {
+            None
+        } else {
+            let checked = crate::parse::parse_motion(text).and_then(|(points, curve)| {
+                if let Some(sound) = sounds::find(&inst.sound) {
+                    crate::parse::check_motion(sound, knob, &points)?;
+                }
+                Ok(crate::model::Sweep {
+                    inst: inst.name.clone(),
+                    knob: knob.to_string(),
+                    points,
+                    curve,
+                })
+            });
+            match checked {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    self.say(e);
+                    return;
+                }
+            }
+        };
+        self.checkpoint();
+        edit::ensure_rows(&mut self.song);
+        let Some(row) = self.song.rows.get_mut(self.row) else {
+            return;
+        };
+        row.sweeps
+            .retain(|s| !(s.inst == inst.name && s.knob == knob));
+        let said = match &sweep {
+            Some(s) => format!("{} {knob} goes {s} over `{}`", inst.name, row.name),
+            None => format!("{} {knob} stays put in `{}`", inst.name, row.name),
+        };
+        row.sweeps.extend(sweep);
+        self.changed();
+        self.say(said);
+    }
+
     fn set_fx(&mut self, word: &str, key: &str, value: String) {
         match self.song.fx.iter_mut().find(|(w, _)| w == word) {
             Some((_, pairs)) => match pairs.iter_mut().find(|(k, _)| k == key) {
@@ -1512,6 +1580,7 @@ impl App {
                 self.wheel_target(&Target::Field(f), 1);
             }
             Target::Fader(_) | Target::Knob { .. } => self.slide(h, x, y),
+            Target::Motion(knob) => self.open_motion(knob),
             Target::MasterGain => self.say("scroll over the master gain to change it"),
             Target::Diags => self.overlay = Overlay::Diags,
             Target::Help => self.overlay = Overlay::Help,
@@ -1544,6 +1613,7 @@ impl App {
                 self.changed();
                 self.say(format!("{name} reset"));
             }
+            Target::Motion(knob) => self.set_motion(knob, ""),
             Target::Fader(t) => {
                 let t = *t;
                 self.set_knob(t, "level", 0.0, -40.0, 12.0);
@@ -2421,6 +2491,7 @@ impl App {
         };
         match p.kind {
             PromptKind::Ask => {}
+            PromptKind::Motion(knob) => self.set_motion(knob, &text),
             PromptKind::Search => {
                 self.filter = text;
                 self.browser_scroll = 0;
@@ -2482,6 +2553,11 @@ impl App {
                 for m in self.song.rows.iter_mut().flat_map(|r| &mut r.mutes) {
                     if *m == old {
                         m.clone_from(&text);
+                    }
+                }
+                for s in self.song.rows.iter_mut().flat_map(|r| &mut r.sweeps) {
+                    if s.inst == old {
+                        s.inst.clone_from(&text);
                     }
                 }
                 self.changed();
@@ -3507,5 +3583,65 @@ mod tests {
             .filter(|d| d.severity == Severity::Warning)
             .collect();
         assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_knob_moves_over_a_section_and_follows_its_instrument() {
+        let mut app = App::new(PathBuf::from("/nonexistent/x.doinu"), STARTER, false);
+        app.overlay = Overlay::None;
+        app.view = View::Instrument;
+        app.track = app.song.inst("bass").unwrap();
+        app.row = 1;
+        let knob = app.knobs()[0].0;
+        screen(&mut app, 180, 44);
+        let hit = (app.hits.iter())
+            .find(|h| h.target == Target::Motion(knob))
+            .cloned()
+            .unwrap();
+        let down = MouseEventKind::Down(MouseButton::Left);
+        app.mouse(mouse(down, hit.rect.x, hit.rect.y));
+        app.prompt.as_mut().unwrap().text = "0.2>0.8:slow".into();
+        app.key(KeyEvent::from(KeyCode::Enter));
+        app.view_seen.set((
+            View::Instrument,
+            Instant::now()
+                .checked_sub(Duration::from_secs(5))
+                .unwrap_or_else(Instant::now),
+        ));
+        let shown = screen(&mut app, 180, 44);
+        assert!(
+            shown.contains("∿0.2"),
+            "{knob} {:?}\n{shown}",
+            app.motion(knob)
+        );
+
+        // Nonsense is refused and changes nothing.
+        app.set_motion(knob, "0.2>loud");
+        app.set_motion(knob, "0.2>99");
+        assert_eq!(app.motion(knob).unwrap().points, [0.2, 0.8]);
+
+        let rename = Prompt {
+            kind: PromptKind::RenameTrack(app.track),
+            label: String::new(),
+            text: "low".into(),
+        };
+        app.finish_prompt(rename);
+        assert!(app.motion(knob).is_some());
+        let clean = |app: &App| {
+            let (_, diags) = parse(&write(&app.song));
+            assert!(
+                diags.iter().all(|d| d.severity != Severity::Error),
+                "{diags:?}"
+            );
+        };
+        clean(&app);
+        // A sound without that knob drops the motion with it.
+        let track = app.track;
+        edit::set_sound(&mut app.song, track, sounds::find("kick.909").unwrap());
+        clean(&app);
+        app.set_motion("level", "-12>0");
+        edit::remove_track(&mut app.song, track);
+        assert!(app.song.rows.iter().all(|r| r.sweeps.is_empty()));
+        clean(&app);
     }
 }

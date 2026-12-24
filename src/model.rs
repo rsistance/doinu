@@ -281,17 +281,88 @@ pub enum Pitch {
     Tone { index: i32, octave: i32 },
 }
 
-/// A mixer knob held at a value for one section, or moved across it.
+/// How a moving knob gets from one point to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Curve {
+    #[default]
+    Line,
+    /// Starts gently, arrives in a hurry.
+    Slow,
+    /// Leaves at once, settles in.
+    Fast,
+    /// Gentle at both ends.
+    Smooth,
+    /// Stays on each point, then jumps.
+    Step,
+}
+
+impl Curve {
+    pub const ALL: [(Self, &'static str); 5] = [
+        (Self::Line, "line"),
+        (Self::Slow, "slow"),
+        (Self::Fast, "fast"),
+        (Self::Smooth, "smooth"),
+        (Self::Step, "step"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(c, _)| *c == self)
+            .map_or("line", |(_, n)| n)
+    }
+
+    /// Where between two points a knob is, `t` of the way in time.
+    pub fn shape(self, t: f32) -> f32 {
+        match self {
+            Self::Line => t,
+            Self::Slow => t * t,
+            Self::Fast => t * (2.0 - t),
+            Self::Smooth => t * t * (3.0 - 2.0 * t),
+            Self::Step => 0.0,
+        }
+    }
+}
+
+/// A knob held at a value for one section, or moved across it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sweep {
     pub inst: String,
     pub knob: String,
-    pub from: f32,
-    pub to: f32,
+    /// Values spread evenly over the section; a single one is held.
+    pub points: Vec<f32>,
+    pub curve: Curve,
+}
+
+impl Sweep {
+    pub fn moves(&self) -> bool {
+        self.points
+            .windows(2)
+            .any(|w| (w[0] - w[1]).abs() > f32::EPSILON)
+    }
+}
+
+impl std::fmt::Display for Sweep {
+    /// The value as a song file has it: `0.2>0.9:slow`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, v) in self.points.iter().enumerate() {
+            let arrow = if i > 0 { ">" } else { "" };
+            write!(f, "{arrow}{}", crate::write::number(*v))?;
+        }
+        if self.curve != Curve::Line {
+            write!(f, ":{}", self.curve.name())?;
+        }
+        Ok(())
+    }
 }
 
 /// The mixer knobs a section may hold or move.
-pub const SWEEP_KNOBS: [&str; 6] = ["level", "hicut", "locut", "reverb", "delay", "pan"];
+pub const SWEEP_KNOBS: [&str; 9] = [
+    "level", "hicut", "locut", "reverb", "delay", "pan", "duck", "crush", "chorus",
+];
+
+/// Knobs of a recording that decide how it is cut up: those cannot move.
+pub const FIXED_KNOBS: [&str; 6] = ["slices", "hits", "bars", "root", "reverse", "loop"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SongRow {
