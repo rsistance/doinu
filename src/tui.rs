@@ -67,6 +67,8 @@ pub(crate) enum View {
     Notes,
     Mixer,
     Instrument,
+    /// Equaliser, compressor and ducking of one instrument.
+    Strip,
     /// Sixteen pads to play the instruments by hand.
     Pads,
 }
@@ -170,6 +172,8 @@ pub(crate) enum Target {
     },
     /// A knob's value: opens the box that moves it across the section.
     Motion(&'static str),
+    /// Which instrument ducks the selected one.
+    DuckBy,
     MasterGain,
     /// Open the box that asks Claude for a song.
     Ask,
@@ -414,6 +418,8 @@ pub(crate) struct App {
     pub play_beat: f32,
     pub voices: u32,
     pub limiter: f32,
+    /// What the selected instrument's compressor takes off now, dB.
+    pub reduction: f32,
     should_quit: bool,
 
     /// Songs found near this one, for the open list.
@@ -515,6 +521,7 @@ impl App {
             play_beat: 0.0,
             voices: 0,
             limiter: 1.0,
+            reduction: 0.0,
             should_quit: false,
             files: Vec::new(),
             file_at: 0,
@@ -1104,17 +1111,7 @@ impl App {
         if let Some(k) = sound.patch.knobs().iter().find(|k| k.name == name) {
             return Some(k.value);
         }
-        Some(match name {
-            "reverb" => sound.reverb,
-            "delay" => sound.delay,
-            "duck" => sound.duck,
-            "chorus" => sound.chorus,
-            "oct" => sound.octave as f32,
-            "gate" => 1.0,
-            "human" => 0.5,
-            "mono" => f32::from(u8::from(sound.mono)),
-            _ => 0.0,
-        })
+        Some(sounds::channel_default(name, sound))
     }
 
     /// Knobs of the selected track: its sound's, then the mixer's.
@@ -1166,6 +1163,25 @@ impl App {
             self.checkpoint();
         }
         self.song.set_inst_opt(track, name, value);
+        self.changed();
+    }
+
+    /// Walk the selected instrument's `duckby` through the other instruments,
+    /// with "any kick" between the last and the first.
+    fn step_duck_by(&mut self, delta: i32) {
+        let Some(inst) = self.song.insts.get(self.track) else {
+            return;
+        };
+        let mut names: Vec<Option<String>> = vec![None];
+        names.extend(
+            (self.song.insts.iter())
+                .filter(|i| i.name != inst.name)
+                .map(|i| Some(i.name.clone())),
+        );
+        let at = names.iter().position(|n| *n == inst.duck_by).unwrap_or(0);
+        let next = (at as i32 + delta).rem_euclid(names.len() as i32) as usize;
+        self.checkpoint();
+        self.song.insts[self.track].duck_by = names.swap_remove(next);
         self.changed();
     }
 
@@ -1319,7 +1335,7 @@ impl App {
                 let span = f32::from(h.rect.width.max(2) - 1);
                 let t = ((f32::from(x) - f32::from(h.rect.x)) / span).clamp(0.0, 1.0);
                 let (name, min, max, track) = (*name, *min, *max, self.track);
-                self.set_knob(track, name, min + t * (max - min), min, max);
+                self.set_knob(track, name, knob_at(name, t, min, max), min, max);
             }
             _ => {}
         }
@@ -1581,6 +1597,7 @@ impl App {
             }
             Target::Fader(_) | Target::Knob { .. } => self.slide(h, x, y),
             Target::Motion(knob) => self.open_motion(knob),
+            Target::DuckBy => self.step_duck_by(1),
             Target::MasterGain => self.say("scroll over the master gain to change it"),
             Target::Diags => self.overlay = Overlay::Diags,
             Target::Help => self.overlay = Overlay::Help,
@@ -1625,6 +1642,13 @@ impl App {
                 }
                 self.changed();
                 self.say("this section follows the song's tempo again");
+            }
+            Target::DuckBy => {
+                self.checkpoint();
+                if let Some(i) = self.song.insts.get_mut(self.track) {
+                    i.duck_by = None;
+                }
+                self.changed();
             }
             Target::Field(StepField::Nudge) => self.edit_step(|s| s.nudge = 0),
             Target::Nudge(inner, _) => self.right_click(&inner.clone()),
@@ -1725,8 +1749,15 @@ impl App {
                 };
                 let v = self.knob_value(name).unwrap_or(*min);
                 let (name, min, max, track) = (*name, *min, *max, self.track);
-                self.set_knob(track, name, v + delta as f32 * unit, min, max);
+                let v = if sounds::is_ratio_knob(name) {
+                    // Around fifty steps from end to end, as on the others.
+                    v * (max / min).powf(delta as f32 / 50.0)
+                } else {
+                    v + delta as f32 * unit
+                };
+                self.set_knob(track, name, v, min, max);
             }
+            Target::DuckBy => self.step_duck_by(delta),
             Target::Step { lane, bar, step } => {
                 self.cursor = Cursor {
                     lane: *lane,
@@ -2555,6 +2586,16 @@ impl App {
                         m.clone_from(&text);
                     }
                 }
+                for by in self
+                    .song
+                    .insts
+                    .iter_mut()
+                    .filter_map(|i| i.duck_by.as_mut())
+                {
+                    if *by == old {
+                        by.clone_from(&text);
+                    }
+                }
                 for s in self.song.rows.iter_mut().flat_map(|r| &mut r.sweeps) {
                     if s.inst == old {
                         s.inst.clone_from(&text);
@@ -2695,7 +2736,8 @@ impl App {
                 self.view = match self.view {
                     View::Notes => View::Mixer,
                     View::Mixer => View::Instrument,
-                    View::Instrument => View::Pads,
+                    View::Instrument => View::Strip,
+                    View::Strip => View::Pads,
                     View::Pads => View::Notes,
                 }
             }
@@ -2911,9 +2953,30 @@ impl App {
             *m = peak.max(*m * 0.82);
             self.holds[i] = peak.max(self.holds[i] * 0.97);
         }
+        self.reduction = shared.chan_reduction(self.track);
         let (l, r) = shared.take_master_peak();
         self.master = (l.max(self.master.0 * 0.85), r.max(self.master.1 * 0.85));
         shared.scope(&mut self.scope);
+    }
+}
+
+/// Where a knob's slider stands, 0..1, for a value.
+fn knob_place(name: &str, value: f32, min: f32, max: f32) -> f32 {
+    if max <= min {
+        0.0
+    } else if sounds::is_ratio_knob(name) {
+        ((value / min).ln() / (max / min).ln()).clamp(0.0, 1.0)
+    } else {
+        ((value - min) / (max - min)).clamp(0.0, 1.0)
+    }
+}
+
+/// The value a knob has with its slider at `t`.
+fn knob_at(name: &str, t: f32, min: f32, max: f32) -> f32 {
+    if sounds::is_ratio_knob(name) {
+        min * (max / min).powf(t)
+    } else {
+        min + t * (max - min)
     }
 }
 
@@ -3054,7 +3117,13 @@ mod tests {
                 .unwrap_or_else(Instant::now);
             (app.row, app.track) = (1, 3);
             app.sync_clip();
-            for view in [View::Notes, View::Mixer, View::Instrument, View::Pads] {
+            for view in [
+                View::Notes,
+                View::Mixer,
+                View::Instrument,
+                View::Strip,
+                View::Pads,
+            ] {
                 app.view = view;
                 screen(&mut app, w, h);
                 app.view_seen.set((view, old));
@@ -3065,6 +3134,28 @@ mod tests {
             app.view = View::Mixer;
             app.view_seen.set((View::Mixer, old));
             let mixer = screen(&mut app, w, h);
+            app.view = View::Strip;
+            app.view_seen.set((View::Strip, old));
+            for (k, v) in [
+                ("eqlow", -6.0),
+                ("eqmid", 9.0),
+                ("eqhigh", 4.0),
+                ("comp", -20.0),
+            ] {
+                app.song.set_inst_opt(3, k, v);
+            }
+            app.reduction = 5.0;
+            let strip = screen(&mut app, w, h);
+            if h >= 48 {
+                assert!(
+                    strip.contains("eqmid") && strip.contains("-5.0 dB"),
+                    "{strip}"
+                );
+                assert!(strip.contains("ducked by"), "{strip}");
+            }
+            if let Ok(dir) = std::env::var("DOINU_SCREENS") {
+                std::fs::write(format!("{dir}/strip-{w}x{h}.txt"), &strip).unwrap();
+            }
             app.view = View::Instrument;
             app.view_seen.set((View::Instrument, old));
             let pattern = format!("{mixer}\n\n{}", screen(&mut app, w, h));
@@ -3091,7 +3182,13 @@ mod tests {
     /// and require that the song is still one the parser accepts.
     #[test]
     fn every_control_survives_being_used() {
-        for view in [View::Notes, View::Mixer, View::Instrument, View::Pads] {
+        for view in [
+            View::Notes,
+            View::Mixer,
+            View::Instrument,
+            View::Strip,
+            View::Pads,
+        ] {
             let mut app = App::new(PathBuf::from("/nonexistent/x.doinu"), STARTER, false);
             app.view = view;
             screen(&mut app, 150, 44);
@@ -3640,8 +3737,14 @@ mod tests {
         edit::set_sound(&mut app.song, track, sounds::find("kick.909").unwrap());
         clean(&app);
         app.set_motion("level", "-12>0");
+        app.track = usize::from(track == 0);
+        while app.song.insts[app.track].duck_by.as_deref() != Some("low") {
+            app.step_duck_by(1);
+        }
+        clean(&app);
         edit::remove_track(&mut app.song, track);
         assert!(app.song.rows.iter().all(|r| r.sweeps.is_empty()));
+        assert!(app.song.insts.iter().all(|i| i.duck_by.is_none()));
         clean(&app);
     }
 }

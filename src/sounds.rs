@@ -206,7 +206,13 @@ pub const CHANNEL_KNOBS: &[(&str, f32, f32, &str)] = &[
         "duck",
         0.0,
         1.0,
-        "how far each kick pushes this instrument down",
+        "how far each kick (or the `duckby` instrument) pushes this down",
+    ),
+    (
+        "duckrel",
+        20.0,
+        2000.0,
+        "milliseconds to come back up after a duck",
     ),
     ("oct", -1.0, 8.0, "octave that degree `1` and `@` sit in"),
     ("tune", -48.0, 48.0, "semitones added to every note"),
@@ -218,6 +224,36 @@ pub const CHANNEL_KNOBS: &[(&str, f32, f32, &str)] = &[
     ),
     ("locut", 0.0, 8000.0, "highpass in Hz, 0 for none"),
     ("hicut", 0.0, 20000.0, "lowpass in Hz, 0 for none"),
+    ("eqlow", -18.0, 18.0, "dB below 110 Hz"),
+    ("eqmid", -18.0, 18.0, "dB around `eqfreq`"),
+    ("eqfreq", 80.0, 12000.0, "where `eqmid` works, in Hz"),
+    (
+        "eqq",
+        0.3,
+        8.0,
+        "how narrow `eqmid` is: 0.5 broad, 4 surgical",
+    ),
+    ("eqhigh", -18.0, 18.0, "dB above 7 kHz"),
+    (
+        "comp",
+        -60.0,
+        0.0,
+        "compressor threshold in dB, 0 is off; most sounds peak near -5",
+    ),
+    (
+        "ratio",
+        1.0,
+        20.0,
+        "how hard the compressor holds: 2 gentle, 10 a wall",
+    ),
+    (
+        "compatt",
+        0.1,
+        200.0,
+        "milliseconds before it clamps down; slow lets the hit through",
+    ),
+    ("comprel", 10.0, 2000.0, "milliseconds to let go"),
+    ("makeup", 0.0, 24.0, "dB added back after the compressor"),
     ("chorus", 0.0, 1.0, "stereo thickening"),
     ("crush", 0.0, 1.0, "bit and sample-rate reduction"),
     (
@@ -234,6 +270,40 @@ pub const CHANNEL_KNOBS: &[(&str, f32, f32, &str)] = &[
     ),
     ("mono", 0.0, 1.0, "1 plays one note at a time"),
 ];
+
+/// Knobs of the channel strip, in the order the signal meets them.
+pub const STRIP_KNOBS: [&str; 14] = [
+    "locut", "hicut", "eqlow", "eqmid", "eqfreq", "eqq", "eqhigh", "comp", "ratio", "compatt",
+    "comprel", "makeup", "duck", "duckrel",
+];
+
+/// Knobs heard as ratios: a step on them multiplies.
+pub fn is_ratio_knob(name: &str) -> bool {
+    matches!(
+        name,
+        "eqfreq" | "eqq" | "ratio" | "compatt" | "comprel" | "duckrel"
+    )
+}
+
+/// What a mixer knob is on this sound when the song does not say.
+pub fn channel_default(name: &str, sound: &Sound) -> f32 {
+    match name {
+        "reverb" => sound.reverb,
+        "delay" => sound.delay,
+        "duck" => sound.duck,
+        "duckrel" => 110.0,
+        "chorus" => sound.chorus,
+        "oct" => sound.octave as f32,
+        "gate" | "eqq" => 1.0,
+        "eqfreq" => 1000.0,
+        "ratio" => 4.0,
+        "compatt" => 10.0,
+        "comprel" => 120.0,
+        "human" => 0.5,
+        "mono" => f32::from(u8::from(sound.mono)),
+        _ => 0.0,
+    }
+}
 
 fn e(a: f32, d: f32, s: f32, r: f32) -> Env {
     Env::new(a, d, s, r)

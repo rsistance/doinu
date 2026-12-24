@@ -97,11 +97,15 @@ Mixer knobs, on every instrument:
 | `level` | −40…12 | dB relative to the sound's normal mix level |
 | `pan` | −1…1 | left … right |
 | `reverb`, `delay` | 0…1 | sends to the shared effects |
-| `duck` | 0…1 | how far each kick pushes it down (sidechain) |
+| `duck` | 0…1 | how far each kick pushes it down (sidechain). `duckby=clap` makes another instrument do the pushing; `duckrel` is the milliseconds it takes to come back (110) |
 | `oct` | −1…8 | register for degree `1` and `@`. Keys from C to F# put the tonic in that octave; G to B put it just below, so every key sits in the same range |
 | `tune` | −48…48 | semitones added to every note |
 | `gate` | 0.05…4 | note length as a fraction of the written length; 0.5 is staccato |
 | `locut`, `hicut` | Hz | highpass / lowpass; 0 is off |
+| `eqlow`, `eqhigh` | −18…18 | dB below 110 Hz / above 7 kHz |
+| `eqmid`, `eqfreq`, `eqq` | −18…18, Hz, 0.3…8 | dB around a frequency, and how narrow: cut mud with `eqmid=-4 eqfreq=300`, add bite with `eqmid=3 eqfreq=3000` |
+| `comp` | −60…0 | compressor threshold in dB; 0 is off. Sounds peak around −5, so −15 to −25 is where it starts to work |
+| `ratio`, `compatt`, `comprel`, `makeup` | 1…20, ms, ms, dB | how hard it holds (4), how soon it grabs (10), how soon it lets go (120), gain added back (0). A slow `compatt` of 30 keeps a drum's hit |
 | `chorus`, `crush` | 0…1 | stereo thickening / lo-fi grit |
 | `human` | 0…1 | random timing and velocity; 0 is a machine |
 | `swing` | 0.5…0.75 | this instrument's own swing, when it should differ from the song's (swung hats over straight kicks); 0 follows the song |
@@ -283,7 +287,7 @@ everything back.
 `INSTRUMENT.KNOB=FROM>TO` moves a knob across the section — across all its
 repeats, so `x4` makes one long sweep. One number holds the knob there for the
 section. Mixer knobs: `level`, `hicut`, `locut`, `reverb`, `delay`, `pan`,
-`duck`, `crush`, `chorus`. The sound's own knobs move too — `cutoff`, `res`,
+`duck`, `crush`, `chorus`, `eqlow`, `eqmid`, `eqfreq`, `eqhigh`, `comp`. The sound's own knobs move too — `cutoff`, `res`,
 `drive`, `decay`, `wobble` and whatever else `doinu sounds NAME` lists — which
 is how an acid line opens or a pad blooms. This is how a track breathes:
 

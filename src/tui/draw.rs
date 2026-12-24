@@ -317,6 +317,7 @@ pub(super) fn draw(app: &App, f: &mut Frame, hits: &mut Vec<Hit>) {
                 );
             }
         }
+        View::Strip => strip(app, &mut p, body),
         View::Pads => pads(app, &mut p, body),
     }
     // A panel that just appeared wipes in from the left.
@@ -1269,6 +1270,7 @@ fn detail_tabs(app: &App, p: &mut Painter, r: Rect) {
         (View::Notes, "  ♪ Notes  "),
         (View::Mixer, "  ≡ Mixer  "),
         (View::Instrument, "  ◉ Instrument  "),
+        (View::Strip, "  ⧉ Strip  "),
         (View::Pads, "  ▦ Pads  "),
     ] {
         let (fg, bg) = if app.view == view {
@@ -1282,6 +1284,7 @@ fn detail_tabs(app: &App, p: &mut Painter, r: Rect) {
         View::Notes => "write the notes of the selected block",
         View::Mixer => "set how loud each instrument is",
         View::Instrument => "shape the sound of the selected instrument",
+        View::Strip => "equalise, compress and duck the selected instrument",
         View::Pads => "play the instruments by hand",
     };
     p.text_in(
@@ -2458,7 +2461,29 @@ fn instrument(app: &App, p: &mut Painter, r: Rect) {
         );
         top = wave.y + 5;
     }
-    let knobs = app.knobs();
+    let knobs: Vec<_> = (app.knobs().into_iter())
+        .filter(|k| !sounds::STRIP_KNOBS.contains(&k.0))
+        .collect();
+    knob_columns(
+        app,
+        p,
+        rect(r.x, top, r.width, (r.y + r.height).saturating_sub(top)),
+        &knobs,
+    );
+}
+
+/// Sliders laid out column by column.
+fn knob_columns(
+    app: &App,
+    p: &mut Painter,
+    r: Rect,
+    knobs: &[(&'static str, f32, f32, f32, &'static str)],
+) {
+    let Some(inst) = app.song.insts.get(app.track) else {
+        return;
+    };
+    let c = track_color(app.track);
+    let top = r.y;
     let rows = usize::from((r.y + r.height).saturating_sub(top)).max(1);
     let cols = knobs.len().div_ceil(rows.max(1)).max(1);
     let kw = (r.width / cols as u16).clamp(28, 64);
@@ -2480,11 +2505,7 @@ fn instrument(app: &App, p: &mut Painter, r: Rect) {
             PANEL,
         );
         let bar = rect(x + 9, y, slider_w, 1);
-        let t = if max > min {
-            ((value - min) / (max - min)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let t = super::knob_place(name, *value, *min, *max);
         let at = (t * f32::from(bar.width - 1)).round() as u16;
         let hover = p.hovered(bar);
         for j in 0..bar.width {
@@ -2529,6 +2550,105 @@ fn instrument(app: &App, p: &mut Painter, r: Rect) {
             );
         }
     }
+}
+
+// ── strip ────────────────────────────────────────────────────────────────
+
+/// The channel strip of one instrument: filters, equaliser with its curve,
+/// compressor with its meter, and what ducks it.
+fn strip(app: &App, p: &mut Painter, r: Rect) {
+    const BLOCKS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+    /// dB from the middle of the picture to its edge.
+    const REACH: f32 = 18.0;
+    let Some(inst) = app.song.insts.get(app.track) else {
+        p.text(
+            r.x + 2,
+            r.y + 1,
+            "No instrument selected. Click a column in the song above.",
+            AMBER,
+            PANEL,
+        );
+        return;
+    };
+    if r.height < 4 {
+        return;
+    }
+    let c = track_color(app.track);
+    let x = p.bold(r.x + 1, r.y, &format!(" {} ", inst.name), BLACK, c) + 1;
+    let by = inst.duck_by.as_deref().unwrap_or("any kick");
+    stepper(p, x, r.y, "ducked by ", by, TEXT, &Target::DuckBy);
+
+    let mut top = r.y + 2;
+    if r.height >= 14 && r.width >= 40 {
+        let h: u16 = 6;
+        let plot = rect(r.x + 1, r.y + 2, (r.width - 24).min(72), h);
+        p.fill(plot, BG);
+        let value = |k: &str| app.knob_value(k).unwrap_or(0.0);
+        let eq = crate::strip::EqCfg {
+            low: value("eqlow"),
+            mid: value("eqmid"),
+            mid_hz: value("eqfreq"),
+            q: value("eqq"),
+            high: value("eqhigh"),
+        };
+        let (locut, hicut) = (value("locut"), value("hicut"));
+        for cx in 0..plot.width {
+            let hz = 20.0 * 1000f32.powf(f32::from(cx) / f32::from(plot.width - 1));
+            let mut db = eq.response(hz, 48_000.0);
+            // Both filters fall 12 dB an octave past their corner.
+            if locut > 0.0 {
+                db -= 10.0 * (1.0 + (locut / hz).powi(4)).log10();
+            }
+            if hicut > 0.0 {
+                db -= 10.0 * (1.0 + (hz / hicut).powi(4)).log10();
+            }
+            let level = ((db + REACH) / (2.0 * REACH)).clamp(0.0, 1.0) * f32::from(h);
+            for j in 0..h {
+                let fill = (level - f32::from(h - 1 - j)).clamp(0.0, 1.0);
+                let glyph = BLOCKS[(fill * 8.0).round() as usize];
+                let shade = 0.35 + 0.5 * f32::from(h - j) / f32::from(h);
+                p.text(plot.x + cx, plot.y + j, glyph, mix(BG, c, shade), BG);
+            }
+        }
+        for (hz, label) in [(100.0f32, "100"), (1000.0, "1k"), (10_000.0, "10k")] {
+            let at = (hz / 20.0).ln() / 1000f32.ln() * f32::from(plot.width - 1);
+            p.text(plot.x + at as u16, plot.y + h, label, MUTED, PANEL);
+        }
+        let mx = plot.x + plot.width + 2;
+        let down = app.reduction;
+        p.text(mx, plot.y, "compressor", TEXT, PANEL);
+        for j in 0..10 {
+            let lit = down > f32::from(j) * 2.0 + 0.2;
+            p.text(
+                mx + j,
+                plot.y + 1,
+                "▬",
+                if lit { AMBER } else { LINE },
+                PANEL,
+            );
+        }
+        p.text(
+            mx,
+            plot.y + 2,
+            &if value("comp") < 0.0 {
+                format!("-{down:.1} dB")
+            } else {
+                "off: lower comp".to_string()
+            },
+            MUTED,
+            PANEL,
+        );
+        top = plot.y + h + 2;
+    }
+    let knobs: Vec<_> = (sounds::STRIP_KNOBS.iter())
+        .filter_map(|name| app.knobs().into_iter().find(|k| k.0 == *name))
+        .collect();
+    knob_columns(
+        app,
+        p,
+        rect(r.x, top, r.width, (r.y + r.height).saturating_sub(top)),
+        &knobs,
+    );
 }
 
 // ── piano ────────────────────────────────────────────────────────────────
@@ -2813,6 +2933,8 @@ fn tip(app: &App, target: &Target) -> Option<String> {
             let help = app.knobs().into_iter().find(|k| k.0 == *name).map(|k| k.4)?;
             format!("{name}: {help}. Drag or scroll; right-click returns it to the sound's own setting")
         }
+        Target::DuckBy => "Whose notes push this instrument down. `duck` says how far, `duckrel` how long".into(),
+        Target::Tab(View::Strip) => "The selected instrument's equaliser, compressor and ducking".into(),
         Target::Motion(knob) => match app.motion(knob) {
             Some(s) => format!("{knob} goes {s} over this section. Click to change it, right-click to let it go"),
             None => format!("Click to move {knob} over the selected section, e.g. 0.2>0.9 or 0.2>0.9>0.4:smooth"),
@@ -3012,7 +3134,7 @@ fn help(p: &mut Painter, area: Rect) {
     let rows: &[(&str, &str)] = &[
         ("", "ANYWHERE"),
         ("Space", "play or stop"),
-        ("Tab", "next panel: Notes, Mixer, Instrument"),
+        ("Tab", "next panel: Notes, Mixer, Instrument, Strip, Pads"),
         ("L", "loop the section, or play the song through"),
         ("/", "search the sounds        B  hide the sound list"),
         ("Ctrl-S  Ctrl-Z  Ctrl-Y", "save, undo, redo"),

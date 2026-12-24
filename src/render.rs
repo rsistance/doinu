@@ -17,6 +17,8 @@ pub struct ChannelStats {
     pub shares: [f32; 5],
     /// Share of the summed channel energy, 0..1.
     pub of_mix: f32,
+    /// Most its compressor took off, dB.
+    pub compressed: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -126,6 +128,7 @@ pub fn render(program: &Arc<Program>, max_seconds: f32) -> Rendered {
                 } else {
                     0.0
                 },
+                compressed: engine.channel_reduction(i),
             }
         })
         .collect();

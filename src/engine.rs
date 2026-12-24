@@ -13,6 +13,7 @@ use crate::fx::{BandMeter, Chorus, Crusher, Glue, Limiter, PingPong};
 use crate::model::Curve;
 use crate::reverb::Reverb;
 use crate::sounds::Role;
+use crate::strip::{Comp, CompCfg, Eq, EqCfg};
 use crate::synth::{Core, Patch, Strike};
 
 pub const MAX_CHANNELS: usize = 32;
@@ -30,12 +31,21 @@ pub struct Channel {
     pub role: Role,
     /// Linear gain: loudness calibration times the mixer level.
     pub gain: f32,
+    /// The calibration part of `gain`: brings the sound to the level the
+    /// compressor's threshold is measured against.
+    pub trim: f32,
     /// -1 left .. 1 right.
     pub pan: f32,
     pub reverb: f32,
     pub delay: f32,
     /// How far the kick pushes this channel down, 0..1.
     pub duck: f32,
+    /// The channel that does the pushing; any kick when `None`.
+    pub duck_by: Option<u16>,
+    /// Seconds.
+    pub duck_release: f32,
+    pub eq: EqCfg,
+    pub comp: CompCfg,
     /// Highpass in Hz, 0 for none.
     pub locut: f32,
     /// Lowpass in Hz, 0 for none.
@@ -115,6 +125,12 @@ pub enum MoveKnob {
     Delay,
     Pan,
     Duck,
+    EqLow,
+    EqMid,
+    EqFreq,
+    EqHigh,
+    /// The compressor's threshold.
+    Comp,
     Crush,
     Chorus,
     /// A knob of the sound itself, by name.
@@ -171,6 +187,8 @@ struct Mix {
     locut: f32,
     hicut: f32,
     duck: f32,
+    eq: EqCfg,
+    comp: CompCfg,
     crush: f32,
     chorus: f32,
 }
@@ -225,6 +243,8 @@ pub struct Shared {
     pub row: AtomicU32,
     beat: AtomicU32,
     chan_peak: [AtomicU32; MAX_CHANNELS],
+    /// Compressor gain reduction in dB, as f32 bits.
+    chan_reduction: [AtomicU32; MAX_CHANNELS],
     master_peak: [AtomicU32; 2],
     pub voices: AtomicU32,
     /// Gain reduction of the limiter, as f32 bits.
@@ -242,6 +262,7 @@ impl Default for Shared {
             row: AtomicU32::new(0),
             beat: AtomicU32::new(0),
             chan_peak: std::array::from_fn(|_| AtomicU32::new(0)),
+            chan_reduction: std::array::from_fn(|_| AtomicU32::new(0)),
             master_peak: [AtomicU32::new(0), AtomicU32::new(0)],
             voices: AtomicU32::new(0),
             limiter: AtomicU32::new(1.0f32.to_bits()),
@@ -261,6 +282,13 @@ impl Shared {
         self.chan_peak
             .get(chan)
             .map_or(0.0, |a| f32::from_bits(a.swap(0, Ordering::Relaxed)))
+    }
+
+    /// What a channel's compressor is taking off right now, dB.
+    pub fn chan_reduction(&self, chan: usize) -> f32 {
+        self.chan_reduction
+            .get(chan)
+            .map_or(0.0, |a| f32::from_bits(a.load(Ordering::Relaxed)))
     }
 
     pub fn take_master_peak(&self) -> (f32, f32) {
@@ -293,6 +321,8 @@ fn moved(ch: &Channel, index: usize, row: Option<&Row>, along: f32) -> Mix {
         locut: ch.locut,
         hicut: ch.hicut,
         duck: ch.duck,
+        eq: ch.eq,
+        comp: ch.comp,
         crush: ch.crush,
         chorus: ch.chorus,
     };
@@ -308,6 +338,11 @@ fn moved(ch: &Channel, index: usize, row: Option<&Row>, along: f32) -> Mix {
             MoveKnob::Hicut => m.hicut = mv.ratio(along, 20_000.0),
             MoveKnob::Locut => m.locut = mv.ratio(along, 20.0),
             MoveKnob::Duck => m.duck = mv.line(along),
+            MoveKnob::EqLow => m.eq.low = mv.line(along),
+            MoveKnob::EqMid => m.eq.mid = mv.line(along),
+            MoveKnob::EqFreq => m.eq.mid_hz = mv.ratio(along, 1000.0),
+            MoveKnob::EqHigh => m.eq.high = mv.line(along),
+            MoveKnob::Comp => m.comp.threshold = mv.line(along),
             MoveKnob::Crush => m.crush = mv.line(along),
             MoveKnob::Chorus => m.chorus = mv.line(along),
             MoveKnob::Sound(_) => {}
@@ -390,6 +425,10 @@ struct Strip {
     hicut: [Svf; 2],
     chorus: Chorus,
     crusher: Crusher,
+    eq: Eq,
+    comp: Comp,
+    /// How far down this channel is pushed now, 1 right after a trigger.
+    duck: f32,
     last_pitch: f32,
     gain: f32,
 }
@@ -403,6 +442,9 @@ impl Strip {
             hicut: [Svf::default(); 2],
             chorus: Chorus::new(sr),
             crusher: Crusher::default(),
+            eq: Eq::new(sr),
+            comp: Comp::new(),
+            duck: 0.0,
             last_pitch: 60.0,
             gain: 0.0,
         }
@@ -502,8 +544,6 @@ pub struct Engine {
     /// sample rate, so a song makes the same choices at every rate.
     fate: Rng,
     age: u64,
-    duck: f32,
-    duck_coef: f32,
     mutes: u64,
 
     playing: bool,
@@ -547,8 +587,6 @@ impl Engine {
             rng: Rng::new(0x00D0_1A11),
             fate: Rng::new(0x0FA7_E5ED),
             age: 0,
-            duck: 0.0,
-            duck_coef: decay_coef(0.11, sr),
             mutes: 0,
             playing: false,
             mode: PlayMode::Song,
@@ -620,6 +658,11 @@ impl Engine {
     /// Worst gain reduction so far: (glue compressor, limiter), linear.
     pub fn gain_reduction(&self) -> (f32, f32) {
         (self.glue.min_gain, self.limiter.min_gain)
+    }
+
+    /// Most the compressor on a channel has taken off, dB.
+    pub fn channel_reduction(&self, chan: usize) -> f32 {
+        self.strips.get(chan).map_or(0.0, |s| s.comp.deepest)
     }
 
     /// Fraction of samples on which the limiter was working.
@@ -784,8 +827,14 @@ impl Engine {
         let last = self.strips[chan].last_pitch;
         self.strips[chan].last_pitch = pitch;
 
-        if role == Role::Kick {
-            self.duck = 1.0;
+        for i in 0..=MAX_CHANNELS {
+            let pushed = self.channel(i).is_some_and(|c| match c.duck_by {
+                Some(by) => usize::from(by) == chan,
+                None => role == Role::Kick,
+            });
+            if pushed {
+                self.strips[i].duck = 1.0;
+            }
         }
         if choke > 0 {
             for i in 0..self.voices.len() {
@@ -1099,7 +1148,6 @@ impl Engine {
         let mut rev_r = [0.0f32; BLOCK];
         let mut del_l = [0.0f32; BLOCK];
         let mut del_r = [0.0f32; BLOCK];
-        let duck_start = self.duck;
         for c in 0..=nch {
             let (ch, index) = if c == nch {
                 (preview, MAX_CHANNELS)
@@ -1125,16 +1173,7 @@ impl Engine {
                     f.set(ch_mix.hicut, 0.707, self.sr);
                 }
             }
-            let pan = ch_mix.pan.clamp(-1.0, 1.0);
-            let (pl, pr) = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0));
-            let mut duck = duck_start;
-            let mut peak = 0.0f32;
-            let mut bus = self.capture.as_mut().and_then(|cap| {
-                let i = *cap.bus_of.get(index)?;
-                cap.buses.get_mut(i)
-            });
-            let target = ch_mix.gain;
-            let gain_step = (target - strip.gain) / n as f32;
+            strip.eq.set(ch_mix.eq, self.sr);
             for k in 0..n {
                 let (mut l, mut r) = (strip.l[k], strip.r[k]);
                 if ch_mix.locut > 0.0 {
@@ -1145,6 +1184,28 @@ impl Engine {
                     l = strip.hicut[0].lowpass(l);
                     r = strip.hicut[1].lowpass(r);
                 }
+                (strip.l[k], strip.r[k]) = strip.eq.process(l, r);
+            }
+            strip.comp.process(
+                &ch_mix.comp,
+                ch.trim,
+                self.sr,
+                &mut strip.l[..n],
+                &mut strip.r[..n],
+            );
+            let pan = ch_mix.pan.clamp(-1.0, 1.0);
+            let (pl, pr) = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0));
+            let mut duck = strip.duck;
+            let duck_coef = decay_coef(ch.duck_release, self.sr);
+            let mut peak = 0.0f32;
+            let mut bus = self.capture.as_mut().and_then(|cap| {
+                let i = *cap.bus_of.get(index)?;
+                cap.buses.get_mut(i)
+            });
+            let target = ch_mix.gain;
+            let gain_step = (target - strip.gain) / n as f32;
+            for k in 0..n {
+                let (mut l, mut r) = (strip.l[k], strip.r[k]);
                 if ch_mix.crush > 0.0 {
                     (l, r) = strip.crusher.process(l, r, ch_mix.crush);
                 }
@@ -1153,7 +1214,7 @@ impl Engine {
                 }
                 strip.gain += gain_step;
                 let g = strip.gain * (1.0 - ch_mix.duck * duck);
-                duck *= self.duck_coef;
+                duck *= duck_coef;
                 l *= g * pl;
                 r *= g * pr;
                 peak = peak.max(l.abs()).max(r.abs());
@@ -1178,11 +1239,13 @@ impl Engine {
                 }
             }
             strip.gain = target;
+            strip.duck *= duck_coef.powi(n as i32);
             if index < MAX_CHANNELS {
                 store_peak(&self.shared.chan_peak[index], peak);
+                self.shared.chan_reduction[index]
+                    .store(strip.comp.reduction().to_bits(), Ordering::Relaxed);
             }
         }
-        self.duck *= self.duck_coef.powi(n as i32);
 
         let master = program.fx.master;
         if let Some(cap) = self.capture.as_mut() {

@@ -164,6 +164,8 @@ pub struct Inst {
     /// A name from the sound library.
     pub sound: String,
     pub opts: Vec<(String, f32)>,
+    /// The instrument whose notes duck this one; any kick when `None`.
+    pub duck_by: Option<String>,
     pub comments: Vec<String>,
     pub line: usize,
 }
@@ -357,8 +359,9 @@ impl std::fmt::Display for Sweep {
 }
 
 /// The mixer knobs a section may hold or move.
-pub const SWEEP_KNOBS: [&str; 9] = [
-    "level", "hicut", "locut", "reverb", "delay", "pan", "duck", "crush", "chorus",
+pub const SWEEP_KNOBS: [&str; 14] = [
+    "level", "hicut", "locut", "reverb", "delay", "pan", "duck", "crush", "chorus", "eqlow",
+    "eqmid", "eqfreq", "eqhigh", "comp",
 ];
 
 /// Knobs of a recording that decide how it is cut up: those cannot move.

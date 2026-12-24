@@ -270,6 +270,7 @@ impl Parser {
             return;
         }
         let mut opts = Vec::new();
+        let mut duck_by = None;
         let found = sounds::find(sound);
         if found.is_none() && sounds::is_sample(sound) {
             let why = sounds::sample_sound(sound).err().unwrap_or_default();
@@ -292,6 +293,10 @@ impl Parser {
                 );
                 continue;
             };
+            if k == "duckby" {
+                duck_by = Some(v.to_string());
+                continue;
+            }
             let Ok(value) = v.parse::<f32>() else {
                 self.err(n, format!("`{tok}`: `{v}` is not a number"));
                 continue;
@@ -308,6 +313,7 @@ impl Parser {
             name: (*name).to_string(),
             sound: (*sound).to_string(),
             opts,
+            duck_by,
             comments: std::mem::take(&mut self.comments),
             line: n,
         });
@@ -592,6 +598,22 @@ impl Parser {
                         format!("progression `{}`: {e}", prog.name),
                     ));
                 }
+            }
+        }
+        for inst in &song.insts {
+            let Some(by) = &inst.duck_by else {
+                continue;
+            };
+            if *by == inst.name || song.inst(by).is_none() {
+                let near = nearest(by, song.insts.iter().map(|i| i.name.as_str()));
+                errs.push(Diag::error(
+                    inst.line,
+                    if *by == inst.name {
+                        format!("`duckby={by}`: an instrument cannot duck itself")
+                    } else {
+                        format!("`duckby={by}` names an instrument that does not exist{near}")
+                    },
+                ));
             }
         }
         for pattern in &song.patterns {

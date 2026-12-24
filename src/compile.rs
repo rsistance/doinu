@@ -11,6 +11,7 @@ use crate::engine::{Channel, Event, FxCfg, Move, MoveKnob, Program, Row};
 use crate::model::{Cell, Lane, Pitch, Song, SongRow};
 use crate::parse::parse_beats;
 use crate::sounds::{self, CHANNEL_KNOBS, Role, Sound};
+use crate::strip::{CompCfg, EqCfg};
 use crate::theory::{Chord, Key, parse_any_chord};
 
 /// Calibration renders a few seconds of audio per sound; the editor compiles
@@ -74,16 +75,39 @@ pub fn build_channel(song: &Song, inst: usize) -> Option<Channel> {
     };
     let trim = calibrated(sound, patch_key, &patch, pitch);
     let level = defaults.level + sound.level + i.opt("level").unwrap_or(0.0);
+    let knob = |name: &str| {
+        i.opt(name)
+            .unwrap_or_else(|| sounds::channel_default(name, sound))
+    };
     let human = i.opt("human").unwrap_or(0.5) * 2.0;
     Some(Channel {
         name: i.name.clone(),
         patch,
         role,
         gain: trim * db_to_gain(level),
+        trim,
         pan: i.opt("pan").unwrap_or(0.0),
         reverb: i.opt("reverb").unwrap_or(sound.reverb),
         delay: i.opt("delay").unwrap_or(sound.delay),
         duck: i.opt("duck").unwrap_or(sound.duck),
+        duck_by: (i.duck_by.as_deref())
+            .and_then(|by| song.inst(by))
+            .map(|i| i as u16),
+        duck_release: knob("duckrel") / 1000.0,
+        eq: EqCfg {
+            low: knob("eqlow"),
+            mid: knob("eqmid"),
+            mid_hz: knob("eqfreq"),
+            q: knob("eqq"),
+            high: knob("eqhigh"),
+        },
+        comp: CompCfg {
+            threshold: knob("comp"),
+            ratio: knob("ratio"),
+            attack: knob("compatt") / 1000.0,
+            release: knob("comprel") / 1000.0,
+            makeup: knob("makeup"),
+        },
         locut: i.opt("locut").unwrap_or(0.0),
         hicut: i.opt("hicut").unwrap_or(0.0),
         crush: i.opt("crush").unwrap_or(0.0),
@@ -471,6 +495,11 @@ fn compile_row(song: &Song, row: &SongRow) -> Row {
                 "delay" => MoveKnob::Delay,
                 "pan" => MoveKnob::Pan,
                 "duck" => MoveKnob::Duck,
+                "eqlow" => MoveKnob::EqLow,
+                "eqmid" => MoveKnob::EqMid,
+                "eqfreq" => MoveKnob::EqFreq,
+                "eqhigh" => MoveKnob::EqHigh,
+                "comp" => MoveKnob::Comp,
                 "crush" => MoveKnob::Crush,
                 "chorus" => MoveKnob::Chorus,
                 own => {
