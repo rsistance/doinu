@@ -1,5 +1,6 @@
 //! The whole song as a folder another studio can open: mix, mix before
-//! mastering, a stem per instrument, MIDI, and a sheet that says what is what.
+//! mastering, a stem per instrument, a session, MIDI, and a sheet that says
+//! what is what.
 
 use std::fmt::Write as _;
 use std::io;
@@ -63,7 +64,7 @@ pub fn session_sheet(song: &Song, bounce: &Bounce, stems: &[Stem]) -> String {
 
     writeln!(
         o,
-        "\nEvery file starts at bar 1. Set the tempo, put them at the start.\n"
+        "\nOpen session.dawproject in Bitwig, Cubase or Studio One and everything is in\nplace. Elsewhere: set the tempo and put the files at the start; all begin at\nbar 1.\n"
     )
     .ok();
     writeln!(o, "mix.wav        finished, {}", s.depth(true).name()).ok();
@@ -71,6 +72,11 @@ pub fn session_sheet(song: &Song, bounce: &Bounce, stems: &[Stem]) -> String {
         o,
         "premaster.wav  the same without the master chain, {}",
         s.depth(false).name()
+    )
+    .ok();
+    writeln!(
+        o,
+        "session.dawproject  the stems and notes on tracks, tempo map, sections as markers"
     )
     .ok();
     writeln!(
@@ -138,6 +144,7 @@ pub fn export(song: &Song, dir: &Path, settings: Settings) -> io::Result<Export>
         dir.join("song.mid"),
         crate::midi::midi(song, &bounce.program, &bounce.fired),
     )?;
+    crate::dawproject::write(song, &bounce, &stems, &dir.join("session.dawproject"))?;
     std::fs::write(
         dir.join("session.txt"),
         session_sheet(song, &bounce, &stems),
@@ -155,7 +162,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("doinu-export-{}", std::process::id()));
         let e = export(&song, &dir, Settings::default()).unwrap();
         let sheet = std::fs::read_to_string(dir.join("session.txt")).unwrap();
-        for name in ["mix.wav", "premaster.wav", "song.mid"] {
+        for name in ["mix.wav", "premaster.wav", "song.mid", "session.dawproject"] {
             assert!(dir.join(name).exists() && sheet.contains(name), "{name}");
         }
         for s in &e.stems {

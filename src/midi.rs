@@ -5,7 +5,8 @@ use crate::engine::{Fired, Program};
 use crate::model::Song;
 use crate::sounds::Role;
 
-const PPQ: f64 = 960.0;
+/// Ticks per beat.
+pub const PPQ: f64 = 960.0;
 /// How far a slid-into note overlaps the one before: mono synths read an
 /// overlap as "glide".
 const LEGATO: u32 = 30;
@@ -90,23 +91,44 @@ fn text(kind: u8, s: &str) -> Vec<u8> {
     m
 }
 
-struct Note {
-    start: u32,
-    end: u32,
-    key: u8,
-    vel: u8,
+/// A note as another program should play it, in ticks from the song's start.
+#[derive(Clone, Copy, Debug)]
+pub struct Note {
+    pub start: u32,
+    pub end: u32,
+    pub key: u8,
+    pub vel: u8,
     glide: bool,
+}
+
+/// The notes of one instrument.
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub name: String,
+    sound: String,
+    /// General MIDI drum keys rather than pitches.
+    drum: bool,
+    pub notes: Vec<Note>,
+}
+
+fn ticks(beats: f64) -> u32 {
+    (beats * PPQ).round().max(0.0) as u32
+}
+
+/// The beat every row starts on, and the end of the last.
+fn row_starts(program: &Program) -> (Vec<f64>, f64) {
+    let mut beats = 0.0;
+    let starts = program.rows.iter().map(|r| {
+        let start = beats;
+        beats += r.beats;
+        start
+    });
+    (starts.collect(), beats)
 }
 
 /// `fired` is what a bounce of `program` played.
 pub fn midi(song: &Song, program: &Program, fired: &[Fired]) -> Vec<u8> {
-    let ticks = |beats: f64| (beats * PPQ).round().max(0.0) as u32;
-    let mut row_start = Vec::with_capacity(program.rows.len());
-    let mut beats = 0.0;
-    for r in &program.rows {
-        row_start.push(beats);
-        beats += r.beats;
-    }
+    let (row_start, beats) = row_starts(program);
     let end = ticks(beats);
 
     let mut conductor = vec![
@@ -143,14 +165,33 @@ pub fn midi(song: &Song, program: &Program, fired: &[Fired]) -> Vec<u8> {
     track(&mut out, conductor, end);
 
     let mut melodic = (0..16u8).filter(|c| *c != DRUM_CHANNEL).cycle();
-    for (i, chan) in program.channels.iter().enumerate() {
-        let sound = song.insts.get(i).map_or("", |s| s.sound.as_str());
-        let drum = chan.role.is_drum() && chan.patch.is_unpitched();
-        let channel = if drum {
+    for part in parts(song, program, fired) {
+        let channel = if part.drum {
             DRUM_CHANNEL
         } else {
             melodic.next().unwrap_or(0)
         };
+        let last = part.notes.iter().map(|n| n.end).max().unwrap_or(0);
+        let mut messages = vec![(0, text(0x03, &part.name))];
+        if !part.sound.is_empty() {
+            messages.push((0, text(0x04, &part.sound)));
+        }
+        for n in &part.notes {
+            messages.push((n.start, vec![0x90 | channel, n.key, n.vel]));
+            messages.push((n.end, vec![0x80 | channel, n.key, 0]));
+        }
+        track(&mut out, messages, end.max(last));
+    }
+    out
+}
+
+/// What each instrument played. `fired` is what a bounce of `program` played.
+pub fn parts(song: &Song, program: &Program, fired: &[Fired]) -> Vec<Part> {
+    let (row_start, _) = row_starts(program);
+    let mut parts = Vec::with_capacity(program.channels.len());
+    for (i, chan) in program.channels.iter().enumerate() {
+        let sound = song.insts.get(i).map_or("", |s| s.sound.as_str());
+        let drum = chan.role.is_drum() && chan.patch.is_unpitched();
         let mut notes: Vec<Note> = fired
             .iter()
             .filter(|f| usize::from(f.event.chan) == i)
@@ -192,18 +233,14 @@ pub fn midi(song: &Song, program: &Program, fired: &[Fired]) -> Vec<u8> {
         }
         // Two hits of one key on one tick are one hit.
         notes.dedup_by_key(|n| (n.start, n.key));
-        let last = notes.iter().map(|n| n.end).max().unwrap_or(0);
-        let mut messages = vec![(0, text(0x03, &chan.name))];
-        if !sound.is_empty() {
-            messages.push((0, text(0x04, sound)));
-        }
-        for n in &notes {
-            messages.push((n.start, vec![0x90 | channel, n.key, n.vel]));
-            messages.push((n.end, vec![0x80 | channel, n.key, 0]));
-        }
-        track(&mut out, messages, end.max(last));
+        parts.push(Part {
+            name: chan.name.clone(),
+            sound: sound.to_string(),
+            drum,
+            notes,
+        });
     }
-    out
+    parts
 }
 
 #[cfg(test)]
