@@ -50,7 +50,8 @@ doinu — a terminal tracker and agentic music station
                             a track per instrument, tempo map, section markers
   doinu export FILE [-o DIR] [AUDIO]
                             everything a DAW session needs in one folder: mix,
-                            premaster, a stem per instrument, MIDI, a sheet
+                            premaster, a stem per instrument, a .dawproject
+                            session, MIDI, a sheet
                             AUDIO: --rate 44100|48000|88200|96000
                             --bits 16|24|32f   --lufs -14 (master to a loudness)
                             --ceiling -1 (highest true peak, dBTP)
@@ -422,7 +423,7 @@ fn export_cmd(path: &Path, args: BounceArgs) -> Result<i32> {
         .with_context(|| format!("cannot write to {}", dir.display()))?;
     print_stems(&e.stems);
     println!(
-        "wrote mix.wav, premaster.wav, song.mid and session.txt in {}",
+        "wrote mix.wav, premaster.wav, session.dawproject, song.mid and session.txt in {}",
         dir.display()
     );
     print_master(&e.bounce);

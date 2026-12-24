@@ -73,8 +73,9 @@ song
   changes, so an agent edits while a person listens.
 - **`doinu export FILE`** writes a folder a DAW session can start from: the
   finished mix, the mix before mastering, a stem per instrument with reverb
-  and delay on their own, a MIDI file (a track per instrument, tempo map,
-  sections as markers) and a sheet with tempo, key, chords and bar numbers.
+  and delay on their own, a `.dawproject` session that opens in Bitwig,
+  Cubase or Studio One with everything in place, a MIDI file (a track per
+  instrument, tempo map, sections as markers) and a sheet with tempo, key, chords and bar numbers.
 - **`doinu stems FILE`** bounces drums, bass, chords and melody (`--each`: one
   per instrument). Stems are recorded from the same performance as the mix and
   go through the same mastering gain, so on separate tracks they add up to it.
