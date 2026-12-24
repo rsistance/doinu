@@ -98,6 +98,7 @@ pub fn remove_track(song: &mut Song, track: usize) {
     song.patterns.retain(|p| !p.lanes.is_empty());
     for row in &mut song.rows {
         row.mutes.retain(|m| *m != name);
+        row.sweeps.retain(|s| s.inst != name);
         row.patterns.retain(|p| !empty.contains(p));
         row.starts.retain(|p| !empty.contains(p));
         row.ends.retain(|p| !empty.contains(p));
@@ -118,6 +119,12 @@ pub fn set_sound(song: &mut Song, track: usize, sound: &Sound) {
                 .iter()
                 .any(|kn| kn.name == k && (kn.min..=kn.max).contains(v))
     });
+    let name = inst.name.clone();
+    for row in &mut song.rows {
+        row.sweeps.retain(|s| {
+            s.inst != name || crate::parse::check_motion(sound, &s.knob, &s.points).is_ok()
+        });
+    }
 }
 
 fn empty_bar(steps: usize) -> Vec<Step> {

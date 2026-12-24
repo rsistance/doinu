@@ -4,7 +4,9 @@
 //! Parsing never stops at the first problem: an agent fixing a song wants
 //! every mistake in one pass, each with its line and what to write instead.
 
-use crate::model::{Cell, Diag, Inst, Lane, Pattern, Pitch, Prog, Severity, Song, SongRow, Step};
+use crate::model::{
+    Cell, Curve, Diag, Inst, Lane, Pattern, Pitch, Prog, Severity, Song, SongRow, Step,
+};
 use crate::sounds::{self, CHANNEL_KNOBS};
 use crate::theory::{self, Key, parse_any_chord, parse_note_name};
 
@@ -558,12 +560,12 @@ impl Parser {
             } else if let Some((target, value)) = tok.split_once('=')
                 && let Some((inst, knob)) = target.split_once('.')
             {
-                match parse_sweep(knob, value) {
-                    Ok((from, to)) => row.sweeps.push(crate::model::Sweep {
+                match parse_motion(value) {
+                    Ok((points, curve)) => row.sweeps.push(crate::model::Sweep {
                         inst: inst.to_string(),
                         knob: knob.to_string(),
-                        from,
-                        to,
+                        points,
+                        curve,
                     }),
                     Err(e) => self.err(n, format!("`{tok}`: {e}")),
                 }
@@ -648,13 +650,24 @@ impl Parser {
                 }
             }
             for sweep in &row.sweeps {
-                if song.inst(&sweep.inst).is_none() {
+                let sound = match song.inst(&sweep.inst) {
+                    Some(i) => sounds::find(&song.insts[i].sound),
+                    None => {
+                        errs.push(Diag::error(
+                            row.line,
+                            format!(
+                                "section `{}`: `{}.{}` names an instrument that does not exist",
+                                row.name, sweep.inst, sweep.knob
+                            ),
+                        ));
+                        continue;
+                    }
+                };
+                // An unknown sound has its own error already.
+                if let Some(Err(e)) = sound.map(|s| check_motion(s, &sweep.knob, &sweep.points)) {
                     errs.push(Diag::error(
                         row.line,
-                        format!(
-                            "section `{}`: `{}.{}` names an instrument that does not exist",
-                            row.name, sweep.inst, sweep.knob
-                        ),
+                        format!("`{}.{}={sweep}`: {e}", sweep.inst, sweep.knob),
                     ));
                 }
             }
@@ -800,31 +813,77 @@ fn lane_opt(key: &str, v: &str) -> Result<f32, String> {
     }
 }
 
-/// One token of a lane. A run like `x..x` expands to several steps.
-/// `300>8000` or `-6`: where a section's knob starts and ends.
-fn parse_sweep(knob: &str, value: &str) -> Result<(f32, f32), String> {
-    let Some((_, lo, hi, _)) = CHANNEL_KNOBS.iter().find(|(k, ..)| *k == knob) else {
-        return Err(format!(
-            "a section can hold or move {}, e.g. `bass.hicut=300>8000`",
-            crate::model::SWEEP_KNOBS.join(", ")
-        ));
+/// `300>8000`, `-6` or `0.2>0.9>0.4:smooth`: where a section's knob goes and
+/// how it travels.
+pub fn parse_motion(value: &str) -> Result<(Vec<f32>, Curve), String> {
+    let (points, curve) = match value.split_once(':') {
+        None => (value, Curve::Line),
+        Some((points, name)) => {
+            let curve = Curve::ALL.iter().find(|(_, n)| *n == name).ok_or_else(|| {
+                format!(
+                    "`:{name}` is not a curve; there are {}",
+                    Curve::ALL.map(|(_, n)| n).join(", ")
+                )
+            })?;
+            (points, curve.0)
+        }
     };
-    if !crate::model::SWEEP_KNOBS.contains(&knob) {
-        return Err(format!(
-            "`{knob}` cannot change per section; these can: {}",
-            crate::model::SWEEP_KNOBS.join(", ")
-        ));
+    let points = points
+        .split('>')
+        .map(|p| {
+            p.trim().parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(|| {
+                format!("`{p}` is not a number; write `FROM>TO`, more points like `0.2>0.9>0.4`, or one number")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if points.len() > 16 {
+        return Err("a motion has at most 16 points".into());
     }
-    let (from, to) = value.split_once('>').unwrap_or((value, value));
-    let number = |text: &str| {
-        text.parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite() && v >= lo && v <= hi)
-            .ok_or_else(|| format!("`{text}` is not a value of `{knob}` ({lo} to {hi}); write `FROM>TO` or one number"))
-    };
-    Ok((number(from)?, number(to)?))
+    Ok((points, curve))
 }
 
+/// Whether a section may move `knob` of this sound through `points`.
+pub fn check_motion(sound: &sounds::Sound, knob: &str, points: &[f32]) -> Result<(), String> {
+    use crate::model::{FIXED_KNOBS, SWEEP_KNOBS};
+    let own = sound.patch.knobs();
+    let channel = CHANNEL_KNOBS.iter().find(|(k, ..)| *k == knob);
+    let range = match channel {
+        Some((_, lo, hi, _)) if SWEEP_KNOBS.contains(&knob) => Some((*lo, *hi)),
+        Some(_) => None,
+        None => (own.iter())
+            .find(|k| k.name == knob && !FIXED_KNOBS.contains(&knob))
+            .map(|k| (k.min, k.max)),
+    };
+    let Some((lo, hi)) = range else {
+        let known = channel.is_some() || own.iter().any(|k| k.name == knob);
+        let movable: Vec<&str> = SWEEP_KNOBS
+            .into_iter()
+            .chain(
+                own.iter()
+                    .map(|k| k.name)
+                    .filter(|k| !FIXED_KNOBS.contains(k)),
+            )
+            .collect();
+        return Err(format!(
+            "{}; these can: {}",
+            if known {
+                format!("`{knob}` cannot change per section")
+            } else {
+                format!(
+                    "`{}` has no knob `{knob}` that a section could move",
+                    sound.name
+                )
+            },
+            movable.join(", ")
+        ));
+    };
+    match points.iter().find(|v| !(lo..=hi).contains(*v)) {
+        Some(v) => Err(format!("`{v}` is not a value of `{knob}` ({lo} to {hi})")),
+        None => Ok(()),
+    }
+}
+
+/// One token of a lane. A run like `x..x` expands to several steps.
 pub fn parse_step(tok: &str) -> Result<Vec<Step>, String> {
     let is_base = |c: char| matches!(c, 'x' | 'X' | 'o' | '.' | '_');
     let bases = tok.chars().filter(|c| is_base(*c)).count();

@@ -21,6 +21,8 @@ const RAISED: Rgb = (33, 33, 43);
 const LINE: Rgb = (56, 56, 72);
 const TEXT: Rgb = (226, 226, 233);
 const MUTED: Rgb = (132, 132, 152);
+/// A knob that moves over the section.
+const MOTION: Rgb = (178, 148, 255);
 const AMBER: Rgb = (255, 184, 64);
 const GREEN: Rgb = (92, 228, 134);
 const RED: Rgb = (246, 88, 98);
@@ -2503,15 +2505,21 @@ fn instrument(app: &App, p: &mut Painter, r: Rect) {
                 max: *max,
             },
         );
-        let vx = p.text(
-            bar.x + bar.width + 1,
-            y,
-            &format!("{:<6}", fit(&write::number(*value), 6)),
-            if set { AMBER } else { MUTED },
-            PANEL,
-        );
         let end = x + kw - 1;
-        if vx + 6 < end {
+        let at = bar.x + bar.width + 1;
+        let motion = app.motion(name).map(|s| format!("∿{s}"));
+        let (shown, fg) = match &motion {
+            Some(m) => (fit(m, usize::from(end.saturating_sub(at)).min(18)), MOTION),
+            None => (
+                fit(&write::number(*value), 6),
+                if set { AMBER } else { MUTED },
+            ),
+        };
+        let value_at = rect(at, y, (shown.chars().count() as u16).max(6), 1);
+        let bg = if p.hovered(value_at) { RAISED } else { PANEL };
+        let vx = p.text(at, y, &format!("{shown:<6}"), fg, bg);
+        p.hit(value_at, Target::Motion(name));
+        if vx + 6 < end && motion.is_none() {
             p.text_in(
                 vx + 1,
                 y,
@@ -2805,6 +2813,10 @@ fn tip(app: &App, target: &Target) -> Option<String> {
             let help = app.knobs().into_iter().find(|k| k.0 == *name).map(|k| k.4)?;
             format!("{name}: {help}. Drag or scroll; right-click returns it to the sound's own setting")
         }
+        Target::Motion(knob) => match app.motion(knob) {
+            Some(s) => format!("{knob} goes {s} over this section. Click to change it, right-click to let it go"),
+            None => format!("Click to move {knob} over the selected section, e.g. 0.2>0.9 or 0.2>0.9>0.4:smooth"),
+        },
         Target::Act(Act::LoopSection) => "Play the selected section on repeat".into(),
         Target::Act(Act::MuteHere) => "Silence or restore this instrument in this one section".into(),
         Target::Act(Act::RemoveTrack) => "Remove this instrument and its blocks. Asks once; undo restores it".into(),

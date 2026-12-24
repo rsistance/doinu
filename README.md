@@ -101,9 +101,10 @@ song
   to act on — strong beats that miss the chord, unrecovered leaps, flat
   dynamics, pads in the bass register, a drum bar that never changes, an
   ending away from home. The Ask engine runs the same checks on its drafts.
-- **Movement.** `pad.hicut=400>12000` on a section opens a filter across
-  it; `bass.level=-18>0` fades a part in. Level, filters, sends and pan can
-  each be held or moved per section.
+- **Movement.** `bass.cutoff=0.2>0.7:slow` on a section opens a synth across
+  it; `bass.level=-18>0` fades a part in. Every knob of a sound and most of
+  the mixer can be held or moved per section, through several points and along
+  a curve. In the tracker, click a knob's value.
 - **Time.** Any bar can have any number of steps (triplets are 12 or 24),
   each instrument may have its own `swing`, each step can sit early or late
   (`x>20`, `x<10`), and a section can have its own tempo (`bpm=90`).
@@ -169,8 +170,6 @@ engine plays your own.
 
 ## Not there yet
 
-- Moving a sound's own knobs over time (the mixer's can move; a synth's
-  cutoff or FM amount cannot yet), and curves other than a straight ramp.
 - Splitting an existing recording into stems, time-stretching a sample
   without changing its pitch.
 - MIDI in: a keyboard or controller. Choosing the audio device.

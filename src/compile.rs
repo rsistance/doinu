@@ -462,7 +462,7 @@ fn compile_row(song: &Song, row: &SongRow) -> Row {
         .sweeps
         .iter()
         .filter_map(|s| {
-            let chan = song.insts.iter().position(|i| i.name == s.inst)?;
+            let chan = song.inst(&s.inst)?;
             let knob = match s.knob.as_str() {
                 "level" => MoveKnob::Level,
                 "hicut" => MoveKnob::Hicut,
@@ -470,7 +470,13 @@ fn compile_row(song: &Song, row: &SongRow) -> Row {
                 "reverb" => MoveKnob::Reverb,
                 "delay" => MoveKnob::Delay,
                 "pan" => MoveKnob::Pan,
-                _ => return None,
+                "duck" => MoveKnob::Duck,
+                "crush" => MoveKnob::Crush,
+                "chorus" => MoveKnob::Chorus,
+                own => {
+                    let knobs = sounds::find(&song.insts[chan].sound)?.patch.knobs();
+                    MoveKnob::Sound(knobs.iter().find(|k| k.name == own)?.name)
+                }
             };
             // A level is written as the fader would show it; the engine
             // wants the distance from where the fader already sits.
@@ -482,8 +488,8 @@ fn compile_row(song: &Song, row: &SongRow) -> Row {
             Some(Move {
                 chan: chan as u16,
                 knob,
-                from: s.from - base,
-                to: s.to - base,
+                points: s.points.iter().map(|p| p - base).collect(),
+                curve: s.curve,
             })
         })
         .collect();

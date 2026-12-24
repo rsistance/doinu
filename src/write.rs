@@ -243,10 +243,7 @@ pub fn write(song: &Song) -> String {
                 write!(line, " -{m}").ok();
             }
             for s in &r.sweeps {
-                write!(line, " {}.{}={}", s.inst, s.knob, number(s.from)).ok();
-                if (s.from - s.to).abs() > f32::EPSILON {
-                    write!(line, ">{}", number(s.to)).ok();
-                }
+                write!(line, " {}.{}={s}", s.inst, s.knob).ok();
             }
             writeln!(o, "{line}").ok();
         }
@@ -307,5 +304,26 @@ song
         assert_eq!(unlined(first), unlined(second.clone()), "\n{text}");
         // And it is stable: writing again changes nothing.
         assert_eq!(write(&second), text);
+    }
+
+    #[test]
+    fn motions_survive_being_written() {
+        let src = "inst b bass.acid\npattern a\n  b 1\nsong\n  s: a b.cutoff=0.2>0.9>0.4:smooth b.res=0.5 b.level=-12>0:slow\n";
+        let (song, diags) = parse(src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let (again, _) = parse(&write(&song));
+        assert_eq!(again.rows[0].sweeps, song.rows[0].sweeps);
+        for (bad, why) in [
+            ("b.cutoff=0.2>4", "is not a value"),
+            ("b.cutoff=0.2>0.4:wavy", "not a curve"),
+            ("b.shine=1", "has no knob"),
+            ("b.oct=2", "cannot change"),
+            ("nope.level=0", "does not exist"),
+        ] {
+            let (_, d) = parse(&format!(
+                "inst b bass.acid\npattern a\n  b 1\nsong\n  s: a {bad}\n"
+            ));
+            assert!(d.iter().any(|d| d.message.contains(why)), "{bad}: {d:?}");
+        }
     }
 }

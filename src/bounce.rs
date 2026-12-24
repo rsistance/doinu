@@ -191,7 +191,7 @@ impl Bounce {
             plan.returns
                 && (self.program.channels.iter().any(|c| own(c) > 0.0)
                     || (self.program.rows.iter().flat_map(|r| &r.moves))
-                        .any(|m| m.knob == knob && m.from.max(m.to) > 0.0))
+                        .any(|m| m.knob == knob && m.points.iter().any(|p| *p > 0.0)))
         };
         let reverb = sends(MoveKnob::Reverb, |c| c.reverb);
         let delay = sends(MoveKnob::Delay, |c| c.delay);
@@ -402,5 +402,51 @@ mod tests {
     fn an_empty_song_bounces_to_an_empty_file() {
         let b = Bounce::new(&Song::default(), Settings::default()).unwrap();
         assert_eq!(b.frames(), 0);
+    }
+
+    #[test]
+    fn a_synth_opens_across_a_section() {
+        let song = |motion: &str| {
+            load(&format!("bpm 120\ninst b bass.saw human=0\npattern a\n  b 1 1 1 1\nsong\n  s: a x4 {motion}\n")).unwrap()
+        };
+        // Energy of the difference between neighbours: how bright it is.
+        let bright = |s: &[f32]| {
+            let e: f32 = s.iter().map(|x| x * x).sum();
+            let d: f32 = s.windows(3).map(|w| (w[2] - w[0]).powi(2)).sum();
+            d / e.max(1e-9)
+        };
+        let bar = 2 * 48_000 * 2;
+        let ends = |motion: &str| {
+            let mix = Bounce::new(&song(motion), Settings::default()).unwrap().mix;
+            (bright(&mix[..bar]), bright(&mix[3 * bar..4 * bar]))
+        };
+        let (a, b) = ends("b.cutoff=0.2>0.9");
+        assert!(b > a * 5.0, "{a} {b}");
+        let (a, b) = ends("b.cutoff=0.2>0.9>0.2:smooth");
+        assert!((a / b).max(b / a) < 2.0, "{a} {b}");
+    }
+
+    #[test]
+    fn every_knob_of_every_sound_can_move() {
+        std::thread::scope(|scope| {
+            let sounds = crate::sounds::library();
+            for part in sounds.chunks(sounds.len().div_ceil(4)) {
+                scope.spawn(move || {
+                    for sound in part {
+                        let motions: String = (sound.patch.knobs().iter())
+                            .filter(|k| !crate::model::FIXED_KNOBS.contains(&k.name))
+                            .map(|k| format!(" a.{}={}>{}>{}", k.name, k.min, k.max, k.min))
+                            .collect();
+                        let song = load(&format!(
+                            "bpm 200\ninst a {}\npattern p\n  a x x x x\nsong\n  s: p{motions}\n",
+                            sound.name
+                        ))
+                        .unwrap_or_else(|d| panic!("{}: {d:?}", sound.name));
+                        let b = Bounce::new(&song, Settings::default()).unwrap();
+                        assert!(b.mix.iter().all(|x| x.is_finite()), "{}", sound.name);
+                    }
+                });
+            }
+        });
     }
 }

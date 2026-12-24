@@ -102,6 +102,13 @@ impl Patch {
                 k.min, k.max
             ));
         }
+        self.turn(name, value);
+        Ok(())
+    }
+
+    /// Set a knob already known to exist, to a value already known to fit.
+    /// Neither allocates nor fails, so the audio thread may call it.
+    pub(crate) fn turn(&mut self, name: &str, value: f32) {
         match self {
             Patch::Va(p) => p.set(name, value),
             Patch::Fm(p) => p.set(name, value),
@@ -109,7 +116,6 @@ impl Patch {
             Patch::Drum(p) => p.set(name, value),
             Patch::Sample(p) => p.set(name, value),
         }
-        Ok(())
     }
 }
 

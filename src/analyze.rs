@@ -587,12 +587,12 @@ pub fn craft_notes(song: &Song, r: &Rendered) -> Vec<String> {
                 notes.push("the last section is as full as the fullest: end by taking parts away, or with one held chord".into());
             }
         }
-        if !song.rows.iter().any(|row| {
-            row.sweeps
-                .iter()
-                .any(|s| (s.from - s.to).abs() > f32::EPSILON)
-        }) {
-            notes.push("nothing moves over time: open a filter into the peak (`bass.hicut=300>9000` on the build) or fade a pad in (`pad.level=-18>0`)".into());
+        if !song
+            .rows
+            .iter()
+            .any(|row| row.sweeps.iter().any(crate::model::Sweep::moves))
+        {
+            notes.push("nothing moves over time: open a sound into the peak (`bass.cutoff=0.2>0.7:slow` on the build) or fade a pad in (`pad.level=-18>0`)".into());
         }
     }
     // A melody that never changes.
