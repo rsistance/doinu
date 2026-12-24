@@ -11,7 +11,8 @@ doinu new lofi -o song.doinu     # optional: start from a style (doinu styles)
 doinu check song.doinu           # every mistake, with its line and the fix
 doinu review song.doinu          # a teacher's and a producer's notes on the music
 doinu analyze song.doinu         # render it and read the mix back as numbers
-doinu render song.doinu -o song.wav
+doinu render song.doinu -o song.wav      # --lufs -14 masters to a loudness
+doinu export song.doinu            # mix, stems, MIDI and a sheet for a DAW
 ```
 
 Run `check` after every edit, `review` when the notes are in place and

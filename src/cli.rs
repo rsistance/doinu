@@ -9,13 +9,15 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use crate::analyze::{lint, mix_report, mix_warnings};
 use crate::audio::{Audio, Cmd};
+use crate::bounce::{Bounce, Settings, StemPlan};
 use crate::compile::compile;
 use crate::engine::PlayMode;
 use crate::model::{Diag, Severity, Song};
 use crate::parse::parse;
-use crate::render::{render, write_wav};
+use crate::render::render;
 use crate::sounds::{self, CHANNEL_KNOBS, Role};
 use crate::theory::Key;
+use crate::wav::{Depth, write_wav};
 use crate::write::{number, write};
 
 pub const GUIDE: &str = include_str!("../GUIDE.md");
@@ -33,15 +35,25 @@ doinu — a terminal tracker and agentic music station
   doinu analyze FILE        render and report the mix in numbers
   doinu review FILE         a teacher's and a producer's notes: melody against
                             the chords, leaps, dynamics, register, arrangement
-  doinu render FILE [-o OUT.wav]
-                            bounce to a WAV file
+  doinu render FILE [-o OUT.wav] [AUDIO]
+                            bounce the finished mix to a WAV file
   doinu play FILE [--watch] play in the terminal; --watch reloads on save
   doinu ask FILE \"PROMPT\" [--new] [--polish]
                             have Claude Code write or change the song from a
                             sentence; every draft is checked before it is kept
-  doinu stems FILE [-o DIR] [--each]
+  doinu stems FILE [-o DIR] [--each] [--premaster] [--returns] [AUDIO]
                             bounce drums, bass, chords and melody to separate
-                            WAV files; --each gives one per instrument
+                            WAV files that add up to the mix. --each: one per
+                            instrument; --premaster: without the master chain;
+                            --returns: reverb and delay as stems of their own
+  doinu midi FILE [-o OUT.mid]
+                            a track per instrument, tempo map, section markers
+  doinu export FILE [-o DIR] [AUDIO]
+                            everything a DAW session needs in one folder: mix,
+                            premaster, a stem per instrument, MIDI, a sheet
+                            AUDIO: --rate 44100|48000|88200|96000
+                            --bits 16|24|32f   --lufs -14 (master to a loudness)
+                            --ceiling -1 (highest true peak, dBTP)
   doinu sample FILE.wav     describe a recording and how to use it in a song
   doinu chop FILE.wav [--slices N] [-o DIR]
                             cut a recording into separate WAV files: at its
@@ -287,22 +299,148 @@ fn ask(path: &Path, prompt: Option<&str>, fresh: bool, polish: bool) -> Result<i
     Ok(0)
 }
 
-fn stems_cmd(path: &Path, out: Option<PathBuf>, each: bool) -> Result<i32> {
-    let song = load_checked(path)?;
-    let dir = out.unwrap_or_else(|| path.with_extension("stems"));
-    let stems = crate::stems::write_stems(&song, &dir, each)
-        .with_context(|| format!("cannot write stems to {}", dir.display()))?;
-    for s in &stems {
+/// Flags shared by the commands that write audio.
+#[derive(Debug, Default)]
+struct BounceArgs {
+    out: Option<PathBuf>,
+    settings: Settings,
+    plan: StemPlan,
+}
+
+fn bounce_args(command: &str, args: &[String]) -> Result<BounceArgs> {
+    let mut b = BounceArgs::default();
+    let stems = command == "stems";
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = || {
+            it.next()
+                .map(String::as_str)
+                .ok_or_else(|| anyhow!("`{a}` needs a value"))
+        };
+        let within = |v: &str, lo: f32, hi: f32| {
+            v.parse::<f32>()
+                .ok()
+                .filter(|n| (lo..=hi).contains(n))
+                .ok_or_else(|| anyhow!("`{a} {v}`: expected {lo} to {hi}"))
+        };
+        match a.as_str() {
+            "-o" | "--out" => b.out = Some(PathBuf::from(value()?)),
+            "--rate" => {
+                let v = value()?;
+                b.settings.rate = [44_100, 48_000, 88_200, 96_000]
+                    .into_iter()
+                    .find(|r| r.to_string() == v)
+                    .ok_or_else(|| {
+                        anyhow!("`--rate {v}`: expected 44100, 48000, 88200 or 96000")
+                    })?;
+            }
+            "--bits" => {
+                let v = value()?;
+                b.settings.depth = Some(
+                    Depth::parse(v)
+                        .ok_or_else(|| anyhow!("`--bits {v}`: expected 16, 24 or 32f"))?,
+                );
+            }
+            "--lufs" => b.settings.lufs = Some(within(value()?, -40.0, -5.0)?),
+            "--ceiling" => b.settings.ceiling = within(value()?, -20.0, 0.0)?,
+            "--each" if stems => b.plan.each = true,
+            "--premaster" if stems => b.plan.premaster = true,
+            "--returns" if stems => b.plan.returns = true,
+            other => bail!("`doinu {command}` does not know `{other}` — see `doinu help`"),
+        }
+    }
+    Ok(b)
+}
+
+/// What the master did, and where it fell short of what was asked.
+fn print_master(b: &Bounce) {
+    let (m, s) = (&b.master, &b.settings);
+    println!("{}", crate::export::loudness_text(&m.loudness));
+    if b.truncated {
+        println!("warning: cut at half an hour; the song is longer");
+    }
+    if let Some(want) = s.lufs {
+        if (m.loudness.integrated - want).abs() > 0.3 {
+            println!(
+                "warning: {want} LUFS is out of reach under a {} dBTP ceiling; this is as close as the limiter gets",
+                s.ceiling
+            );
+        }
+        if m.limiting > 6.0 {
+            println!(
+                "note: the limiter takes off up to {:.1} dB; if the drums sound flat, ask for less loudness",
+                m.limiting
+            );
+        }
+    }
+}
+
+fn print_stems(stems: &[crate::bounce::Stem]) {
+    for s in stems {
         println!(
-            "wrote {} ({:.1}s, peak {:.1} dB)",
+            "wrote {} (peak {:.1} dB)",
             s.path.display(),
-            s.seconds,
             crate::dsp::gain_to_db(s.peak)
         );
+        if s.clipped > 0 {
+            println!(
+                "warning: {} samples clipped; use `--bits 32f`, which holds any level",
+                s.clipped
+            );
+        }
     }
+}
+
+fn stems_cmd(path: &Path, args: BounceArgs) -> Result<i32> {
+    let song = load_checked(path)?;
+    let dir = args.out.unwrap_or_else(|| path.with_extension("stems"));
+    let bounce = Bounce::new(&song, args.settings)?;
+    let stems = bounce
+        .write_stems(&song, &dir, args.plan)
+        .with_context(|| format!("cannot write stems to {}", dir.display()))?;
+    print_stems(&stems);
     println!(
-        "{} stems, all the same length: drop them on separate tracks from bar 1",
-        stems.len()
+        "{} stems, {:.1}s each: put them on separate tracks from bar 1 and they add up to the {}",
+        stems.len(),
+        bounce.seconds(),
+        if args.plan.premaster {
+            "mix before mastering"
+        } else {
+            "finished mix"
+        }
+    );
+    print_master(&bounce);
+    Ok(0)
+}
+
+fn export_cmd(path: &Path, args: BounceArgs) -> Result<i32> {
+    let song = load_checked(path)?;
+    let dir = args.out.unwrap_or_else(|| path.with_extension("export"));
+    let e = crate::export::export(&song, &dir, args.settings)
+        .with_context(|| format!("cannot write to {}", dir.display()))?;
+    print_stems(&e.stems);
+    println!(
+        "wrote mix.wav, premaster.wav, song.mid and session.txt in {}",
+        dir.display()
+    );
+    print_master(&e.bounce);
+    Ok(0)
+}
+
+fn midi_cmd(path: &Path, out: Option<PathBuf>) -> Result<i32> {
+    let song = load_checked(path)?;
+    let bounce = Bounce::new(&song, Settings::default())?;
+    let out = out.unwrap_or_else(|| path.with_extension("mid"));
+    std::fs::write(
+        &out,
+        crate::midi::midi(&song, &bounce.program, &bounce.fired),
+    )
+    .with_context(|| format!("cannot write {}", out.display()))?;
+    println!(
+        "wrote {} ({} notes on {} tracks)",
+        out.display(),
+        bounce.fired.len(),
+        bounce.program.channels.len()
     );
     Ok(0)
 }
@@ -444,7 +582,7 @@ fn chop_cmd(path: &Path, slices: Option<usize>, out: Option<PathBuf>) -> Result<
             samples.extend([data.l[a + k] * g, data.r[a + k] * g]);
         }
         let file = dir.join(format!("{stem}-{:02}.wav", i + 1));
-        write_wav(&file, &samples, data.rate as u32)
+        write_wav(&file, &samples, data.rate as u32, Depth::Pcm24)
             .with_context(|| format!("cannot write {}", file.display()))?;
         println!(
             "{:>3}  {:>7.3}s  {:>6.3}s long  {}",
@@ -557,20 +695,22 @@ fn sample_cmd(path: &Path) -> Result<i32> {
     Ok(0)
 }
 
-fn render_cmd(path: &Path, out: Option<PathBuf>) -> Result<i32> {
+fn render_cmd(path: &Path, args: BounceArgs) -> Result<i32> {
     let song = load_checked(path)?;
-    let program = Arc::new(compile(&song));
-    let r = render(&program, 1800.0);
-    let out = out.unwrap_or_else(|| path.with_extension("wav"));
-    write_wav(&out, &r.samples, r.rate)
+    let bounce = Bounce::new(&song, args.settings)?;
+    let out = args.out.unwrap_or_else(|| path.with_extension("wav"));
+    bounce
+        .write_mix(&out)
         .with_context(|| format!("cannot write {}", out.display()))?;
     println!(
-        "wrote {} ({:.1}s, peak {:.1} dB)",
+        "wrote {} ({:.1}s, {} Hz, {})",
         out.display(),
-        r.seconds,
-        crate::dsp::gain_to_db(r.master_peak)
+        bounce.seconds(),
+        args.settings.rate,
+        args.settings.depth(true).name()
     );
-    for w in mix_warnings(&program, &r) {
+    print_master(&bounce);
+    for w in mix_warnings(&bounce.program, &render(&bounce.program, 1800.0)) {
         println!("mix: {w}");
     }
     Ok(0)
@@ -869,7 +1009,9 @@ pub fn run(args: &[String]) -> Result<i32> {
         Some("check") => check(&path_arg(1)?),
         Some("analyze") => analyze(&path_arg(1)?),
         Some("review") => review_cmd(&path_arg(1)?),
-        Some("render") => render_cmd(&path_arg(1)?, flag_value(&["-o", "--out"])),
+        Some("render") => render_cmd(&path_arg(1)?, bounce_args("render", &args[2..])?),
+        Some("export") => export_cmd(&path_arg(1)?, bounce_args("export", &args[2..])?),
+        Some("midi") => midi_cmd(&path_arg(1)?, flag_value(&["-o", "--out"])),
         Some("play") => play(&path_arg(1)?, args.iter().any(|a| a == "--watch")),
         Some("ask") => ask(
             &path_arg(1)?,
@@ -877,11 +1019,7 @@ pub fn run(args: &[String]) -> Result<i32> {
             args.iter().any(|a| a == "--new"),
             args.iter().any(|a| a == "--polish"),
         ),
-        Some("stems") => stems_cmd(
-            &path_arg(1)?,
-            flag_value(&["-o", "--out"]),
-            args.iter().any(|a| a == "--each"),
-        ),
+        Some("stems") => stems_cmd(&path_arg(1)?, bounce_args("stems", &args[2..])?),
         Some("sample") => sample_cmd(&path_arg(1)?),
         Some("chop") => chop_cmd(
             &path_arg(1)?,

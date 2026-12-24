@@ -169,8 +169,9 @@ impl Glue {
         }
     }
 
+    /// Take one frame in and give the gain for it, make-up included.
     #[inline]
-    pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+    pub fn step(&mut self, l: f32, r: f32) -> f32 {
         let x = l.abs().max(r.abs());
         let c = if x > self.env {
             self.attack
@@ -184,11 +185,18 @@ impl Glue {
             1.0
         };
         self.min_gain = self.min_gain.min(g);
-        (l * g * self.makeup, r * g * self.makeup)
+        g * self.makeup
+    }
+
+    #[inline]
+    pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let g = self.step(l, r);
+        (l * g, r * g)
     }
 }
 
-const LOOKAHEAD: usize = 64;
+/// Frames by which the limiter's output trails its input.
+pub const LOOKAHEAD: usize = 64;
 
 /// Look-ahead brickwall limiter. The gain falls before the peak arrives, so
 /// nothing clips and nothing clicks.
@@ -229,9 +237,10 @@ impl Limiter {
         self.gain.min(1.0)
     }
 
+    /// Take one frame in and give the gain for the frame that came
+    /// [`LOOKAHEAD`] before it.
     #[inline]
-    pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
-        let peak = l.abs().max(r.abs());
+    pub fn step(&mut self, peak: f32) -> f32 {
         let need = if peak > self.ceiling {
             self.ceiling / peak
         } else {
@@ -244,6 +253,12 @@ impl Limiter {
             self.active += 1;
             self.min_gain = self.min_gain.min(g);
         }
+        g
+    }
+
+    #[inline]
+    pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let g = self.step(l.abs().max(r.abs()));
         let (dl, dr) = (self.buf_l[self.pos], self.buf_r[self.pos]);
         self.buf_l[self.pos] = l;
         self.buf_r[self.pos] = r;

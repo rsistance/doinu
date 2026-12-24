@@ -2301,7 +2301,7 @@ impl App {
         }
     }
 
-    /// Bounce the mix and its stems beside the song, off the interface thread.
+    /// Write the mix, stems and MIDI beside the song, off the interface thread.
     fn export(&mut self) {
         if self.export.is_some() || self.headless {
             self.say("still exporting…");
@@ -2309,20 +2309,16 @@ impl App {
         }
         let (tx, rx) = mpsc::channel();
         let song = self.song.clone();
-        let dir = self.path.with_extension("stems");
-        let mix = self.path.with_extension("wav");
+        let dir = self.path.with_extension("export");
         std::thread::spawn(move || {
-            let program = Arc::new(compile(&song));
-            let r = crate::render::render(&program, 1800.0);
-            let text = crate::render::write_wav(&mix, &r.samples, r.rate)
-                .and_then(|()| crate::stems::write_stems(&song, &dir, false))
+            let text = crate::export::export(&song, &dir, crate::bounce::Settings::default())
                 .map_or_else(
                     |e| format!("export failed: {e}"),
-                    |stems| {
+                    |e| {
                         format!(
-                            "exported {} and {} stems in {}",
-                            mix.display(),
-                            stems.len(),
+                            "exported the mix ({:.1} LUFS), {} stems and MIDI to {}",
+                            e.bounce.master.loudness.integrated,
+                            e.stems.len(),
                             dir.display()
                         )
                     },
@@ -2330,7 +2326,7 @@ impl App {
             tx.send(text).ok();
         });
         self.export = Some(rx);
-        self.say("exporting the mix and its stems (drums, bass, chords, melody)…");
+        self.say("exporting the mix, a stem per instrument and MIDI…");
     }
 
     fn poll_export(&mut self) {
@@ -3223,8 +3219,20 @@ mod tests {
         let tone: Vec<f32> = (0..9600)
             .flat_map(|i| [(i as f32 * 0.06).sin() * 0.5; 2])
             .collect();
-        crate::render::write_wav(&dir.join("samples/My Loop.wav"), &tone, 48000).unwrap();
-        crate::render::write_wav(&dir.join("samples/808-clap.wav"), &tone, 48000).unwrap();
+        crate::wav::write_wav(
+            &dir.join("samples/My Loop.wav"),
+            &tone,
+            48000,
+            crate::wav::Depth::Pcm16,
+        )
+        .unwrap();
+        crate::wav::write_wav(
+            &dir.join("samples/808-clap.wav"),
+            &tone,
+            48000,
+            crate::wav::Depth::Pcm16,
+        )
+        .unwrap();
         let mut app = App::new(dir.join("song.doinu"), STARTER, false);
         // A name with a space cannot be written in a song, so it is not offered.
         assert!(

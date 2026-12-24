@@ -1,8 +1,6 @@
 //! Offline rendering: run the engine as fast as it will go, collect the
-//! audio and the measurements, write a WAV.
+//! audio and the measurements.
 
-use std::io::{self, BufWriter, Write};
-use std::path::Path;
 use std::sync::Arc;
 
 use crate::engine::{Engine, PlayMode, Program, Shared};
@@ -49,19 +47,14 @@ pub struct Rendered {
     pub truncated: bool,
 }
 
-/// Render a whole program once through, plus its tail.
+/// Render a whole program once through, plus its tail, as the tracker plays
+/// it. [`crate::bounce`] makes the files.
 pub fn render(program: &Arc<Program>, max_seconds: f32) -> Rendered {
-    render_muted(program, max_seconds, 0)
-}
-
-/// Render with some channels silenced: bit `n` of `mutes` mutes channel `n`.
-pub fn render_muted(program: &Arc<Program>, max_seconds: f32, mutes: u64) -> Rendered {
     const FRAMES: usize = 512;
     let rate = RENDER_RATE as f32;
     let mut engine = Engine::new(rate, Arc::new(Shared::default()));
     engine.enable_taps();
     drop(engine.load(Arc::clone(program)));
-    engine.set_mutes(mutes);
     engine.play(0, PlayMode::Once);
 
     let rows = program.rows.len();
@@ -166,30 +159,6 @@ pub fn render_muted(program: &Arc<Program>, max_seconds: f32, mutes: u64) -> Ren
         samples,
         truncated,
     }
-}
-
-/// 16-bit stereo WAV.
-pub fn write_wav(path: &Path, samples: &[f32], rate: u32) -> io::Result<()> {
-    let data_len = u32::try_from(samples.len() * 2)
-        .map_err(|_| io::Error::other("render too long for a WAV file"))?;
-    let mut w = BufWriter::new(std::fs::File::create(path)?);
-    w.write_all(b"RIFF")?;
-    w.write_all(&(36 + data_len).to_le_bytes())?;
-    w.write_all(b"WAVEfmt ")?;
-    w.write_all(&16u32.to_le_bytes())?;
-    w.write_all(&1u16.to_le_bytes())?;
-    w.write_all(&2u16.to_le_bytes())?;
-    w.write_all(&rate.to_le_bytes())?;
-    w.write_all(&(rate * 4).to_le_bytes())?;
-    w.write_all(&4u16.to_le_bytes())?;
-    w.write_all(&16u16.to_le_bytes())?;
-    w.write_all(b"data")?;
-    w.write_all(&data_len.to_le_bytes())?;
-    for s in samples {
-        let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-        w.write_all(&v.to_le_bytes())?;
-    }
-    w.flush()
 }
 
 #[cfg(test)]

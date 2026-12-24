@@ -3006,7 +3006,7 @@ fn help(p: &mut Painter, area: Rect) {
         ("Ctrl-S  Ctrl-Z  Ctrl-Y", "save, undo, redo"),
         ("Ctrl-R", "reload the file from disk"),
         ("C  or  Ctrl-P", "ask Claude to write or change the song"),
-        ("Ctrl-E", "export the mix and its stems as WAV files"),
+        ("Ctrl-E", "export the mix, stems and MIDI for a DAW"),
         ("V", "full-screen visuals that follow the music"),
         ("T", "rename the song          Q  quit"),
         ("", ""),

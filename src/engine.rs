@@ -243,8 +243,6 @@ impl Shared {
     }
 }
 
-/// Non-negative floats order the same as their bits, so a peak hold is one
-/// atomic max.
 /// A channel's mixer settings, with whatever the playing row does to them.
 fn moved(ch: &Channel, index: usize, row: Option<&Row>, along: f32) -> Mix {
     let mut m = Mix {
@@ -280,6 +278,8 @@ fn moved(ch: &Channel, index: usize, row: Option<&Row>, along: f32) -> Mix {
     m
 }
 
+/// Non-negative floats order the same as their bits, so a peak hold is one
+/// atomic max.
 fn store_peak(slot: &AtomicU32, v: f32) {
     slot.fetch_max(v.abs().min(64.0).to_bits(), Ordering::Relaxed);
 }
@@ -347,6 +347,68 @@ pub struct Taps {
     pub master: BandMeter,
 }
 
+/// One stem being recorded: the channels sent to it, with effects of its own
+/// when the wet signal belongs in the stem.
+#[derive(Debug)]
+struct Bus {
+    l: [f32; BLOCK],
+    r: [f32; BLOCK],
+    rev: [[f32; BLOCK]; 2],
+    del: [[f32; BLOCK]; 2],
+    fx: Option<(Reverb, PingPong)>,
+    out: Vec<f32>,
+}
+
+/// A note the sequencer played: chance already decided, timing still as
+/// written.
+#[derive(Clone, Copy, Debug)]
+pub struct Fired {
+    pub row: usize,
+    pub event: Event,
+}
+
+/// Which stems to record.
+#[derive(Clone, Debug, Default)]
+pub struct Split {
+    /// The stem each channel goes to.
+    pub bus_of: Vec<usize>,
+    pub buses: usize,
+    /// Leave reverb and delay out of the stems and record them on their own.
+    pub returns: bool,
+}
+
+/// Everything a bounce needs beside the finished mix, recorded in the same
+/// pass so that all of it is one performance. Audio is interleaved stereo
+/// from before the master chain; the caller drains it after every
+/// [`Engine::process`].
+#[derive(Debug, Default)]
+pub struct Capture {
+    pub mix: Vec<f32>,
+    buses: Vec<Bus>,
+    bus_of: Vec<usize>,
+    returns: bool,
+    pub reverb: Vec<f32>,
+    pub delay: Vec<f32>,
+    pub fired: Vec<Fired>,
+}
+
+impl Capture {
+    /// What stem `i` recorded since it was last cleared.
+    pub fn stem(&self, i: usize) -> &[f32] {
+        self.buses.get(i).map_or(&[], |b| &b.out)
+    }
+
+    /// Forget the recorded audio, keeping the notes.
+    pub fn clear_audio(&mut self) {
+        self.mix.clear();
+        self.reverb.clear();
+        self.delay.clear();
+        for b in &mut self.buses {
+            b.out.clear();
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Engine {
     sr: f32,
@@ -357,7 +419,11 @@ pub struct Engine {
     delay: PingPong,
     glue: Glue,
     limiter: Limiter,
+    /// Noise inside the voices.
     rng: Rng,
+    /// Chance and humanising. Apart from `rng`, whose use depends on the
+    /// sample rate, so a song makes the same choices at every rate.
+    fate: Rng,
     age: u64,
     duck: f32,
     duck_coef: f32,
@@ -375,6 +441,7 @@ pub struct Engine {
     shared: Arc<Shared>,
     scope_count: u32,
     taps: Option<Box<Taps>>,
+    capture: Option<Box<Capture>>,
 }
 
 impl Engine {
@@ -401,6 +468,7 @@ impl Engine {
             glue: Glue::new(sr),
             limiter: Limiter::new(sr),
             rng: Rng::new(0x00D0_1A11),
+            fate: Rng::new(0x0FA7_E5ED),
             age: 0,
             duck: 0.0,
             duck_coef: decay_coef(0.11, sr),
@@ -416,6 +484,7 @@ impl Engine {
             shared,
             scope_count: 0,
             taps: None,
+            capture: None,
         };
         e.apply_fx();
         e
@@ -433,6 +502,38 @@ impl Engine {
             premaster: BandMeter::new(self.sr),
             master: BandMeter::new(self.sr),
         }));
+    }
+
+    /// Record the mix, the stems and the notes from now on. Allocates while
+    /// running, so it is for offline rendering only; call after `load`.
+    pub fn enable_capture(&mut self, split: &Split) {
+        let (fx, seconds) = (self.program.fx, self.delay_seconds());
+        let buses = (0..split.buses)
+            .map(|_| Bus {
+                l: [0.0; BLOCK],
+                r: [0.0; BLOCK],
+                rev: [[0.0; BLOCK]; 2],
+                del: [[0.0; BLOCK]; 2],
+                fx: (!split.returns).then(|| {
+                    let mut reverb = Reverb::new(self.sr);
+                    reverb.configure(fx.reverb_size, fx.reverb_decay, fx.reverb_damp);
+                    let mut delay = PingPong::new(self.sr);
+                    delay.configure(seconds, fx.delay_feedback, self.sr);
+                    (reverb, delay)
+                }),
+                out: Vec::new(),
+            })
+            .collect();
+        self.capture = Some(Box::new(Capture {
+            buses,
+            bus_of: split.bus_of.clone(),
+            returns: split.returns,
+            ..Capture::default()
+        }));
+    }
+
+    pub fn capture_mut(&mut self) -> Option<&mut Capture> {
+        self.capture.as_deref_mut()
     }
 
     pub fn taps(&self) -> Option<&Taps> {
@@ -453,11 +554,15 @@ impl Engine {
         }
     }
 
+    fn delay_seconds(&self) -> f32 {
+        self.program.fx.delay_beats * 60.0 / self.program.bpm.max(20.0)
+    }
+
     fn apply_fx(&mut self) {
         let fx = self.program.fx;
         self.reverb
             .configure(fx.reverb_size, fx.reverb_decay, fx.reverb_damp);
-        let seconds = fx.delay_beats * 60.0 / self.program.bpm.max(20.0);
+        let seconds = self.delay_seconds();
         self.delay.configure(seconds, fx.delay_feedback, self.sr);
     }
 
@@ -597,7 +702,7 @@ impl Engine {
         };
         let (mono, choke, role, tune, human_vel) =
             (ch.mono, ch.choke, ch.role, ch.tune, ch.human_vel);
-        let vel = (vel * (1.0 + self.rng.bipolar() * human_vel)).clamp(0.02, 1.0);
+        let vel = (vel * (1.0 + self.fate.bipolar() * human_vel)).clamp(0.02, 1.0);
         let pitch = pitch + tune;
         let last = self.strips[chan].last_pitch;
         self.strips[chan].last_pitch = pitch;
@@ -691,13 +796,19 @@ impl Engine {
     }
 
     fn fire(&mut self, e: Event) {
-        if e.chance < 100 && self.rng.unit() * 100.0 >= f32::from(e.chance) {
+        if e.chance < 100 && self.fate.unit() * 100.0 >= f32::from(e.chance) {
             return;
+        }
+        if let Some(c) = self.capture.as_mut() {
+            c.fired.push(Fired {
+                row: self.row,
+                event: e,
+            });
         }
         let chan = e.chan as usize;
         let human = self.program.channels.get(chan).map_or(0.0, |c| c.human_ms);
         if human > 0.0 && self.pending.len() < PENDING {
-            let late = (self.rng.unit() * human * 0.001 * self.sr) as i64;
+            let late = (self.fate.unit() * human * 0.001 * self.sr) as i64;
             if late > 0 {
                 self.pending.push(Pending {
                     samples: late,
@@ -890,14 +1001,20 @@ impl Engine {
         let mut del_r = [0.0f32; BLOCK];
         let duck_start = self.duck;
         // Where the transport is in its row, for knobs that move across it.
-        let playing_row = if self.playing {
+        // Once the song has ended its last row stays where it arrived, so a
+        // fade-out holds while the tail rings.
+        let playing_row = if self.playing || self.finished {
             program.rows.get(self.row)
         } else {
             None
         };
-        let along = playing_row.map_or(0.0, |r| {
-            (self.beat / r.beats.max(1e-9)).clamp(0.0, 1.0) as f32
-        });
+        let along = if self.finished {
+            1.0
+        } else {
+            playing_row.map_or(0.0, |r| {
+                (self.beat / r.beats.max(1e-9)).clamp(0.0, 1.0) as f32
+            })
+        };
 
         for c in 0..=nch {
             let (ch, index) = if c == nch {
@@ -928,6 +1045,10 @@ impl Engine {
             let (pl, pr) = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0));
             let mut duck = duck_start;
             let mut peak = 0.0f32;
+            let mut bus = self.capture.as_mut().and_then(|cap| {
+                let i = *cap.bus_of.get(index)?;
+                cap.buses.get_mut(i)
+            });
             let target = ch_mix.gain;
             let gain_step = (target - strip.gain) / n as f32;
             for k in 0..n {
@@ -958,6 +1079,14 @@ impl Engine {
                 rev_r[k] += r * ch_mix.reverb;
                 del_l[k] += l * ch_mix.delay;
                 del_r[k] += r * ch_mix.delay;
+                if let Some(b) = bus.as_mut() {
+                    b.l[k] += l;
+                    b.r[k] += r;
+                    b.rev[0][k] += l * ch_mix.reverb;
+                    b.rev[1][k] += r * ch_mix.reverb;
+                    b.del[0][k] += l * ch_mix.delay;
+                    b.del[1][k] += r * ch_mix.delay;
+                }
                 if let Some(t) = self.taps.as_mut() {
                     if let Some(m) = t.channels.get_mut(index) {
                         m.push(l, r);
@@ -972,6 +1101,26 @@ impl Engine {
         self.duck *= self.duck_coef.powi(n as i32);
 
         let master = program.fx.master;
+        if let Some(cap) = self.capture.as_mut() {
+            for b in &mut cap.buses {
+                for k in 0..n {
+                    let (mut l, mut r) = (b.l[k], b.r[k]);
+                    if let Some((reverb, delay)) = &mut b.fx {
+                        let (wl, wr) = reverb.process(b.rev[0][k], b.rev[1][k]);
+                        let (dl, dr) = delay.process(b.del[0][k], b.del[1][k]);
+                        l += wl + dl;
+                        r += wr + dr;
+                    }
+                    b.out.extend([l * master, r * master]);
+                }
+                for lane in [&mut b.l, &mut b.r] {
+                    lane.fill(0.0);
+                }
+                for lane in b.rev.iter_mut().chain(&mut b.del) {
+                    lane.fill(0.0);
+                }
+            }
+        }
         let (mut peak_l, mut peak_r) = (0.0f32, 0.0f32);
         for k in 0..n {
             let (wl, wr) = self.reverb.process(rev_l[k], rev_r[k]);
@@ -980,6 +1129,13 @@ impl Engine {
             let r = (mix_r[k] + wr + dr) * master;
             if let Some(t) = self.taps.as_mut() {
                 t.premaster.push(l, r);
+            }
+            if let Some(cap) = self.capture.as_mut() {
+                cap.mix.extend([l, r]);
+                if cap.returns {
+                    cap.reverb.extend([wl * master, wr * master]);
+                    cap.delay.extend([dl * master, dr * master]);
+                }
             }
             let (l, r) = self.glue.process(l, r);
             let (l, r) = self.limiter.process(l, r);
