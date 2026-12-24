@@ -829,27 +829,6 @@ pub(super) fn draw(app: &App, buf: &mut Buffer, area: Rect, since: f32) {
             }
         }
     }
-
-    // Words fade once the picture has had a few seconds.
-    let words = (1.0 - (since - 5.0) / 1.5).clamp(0.0, 1.0);
-    if words > 0.0 && area.height > 2 {
-        let grey = (40.0 + 120.0 * words) as u8;
-        let style = Style::default()
-            .fg(Color::Rgb(grey, grey, grey))
-            .bg(Color::Rgb(0, 0, 0));
-        let title = if app.song.title.is_empty() {
-            "untitled"
-        } else {
-            &app.song.title
-        };
-        let text = format!(
-            " {title} · {}   → next · 1–9 pick · a wander: {} · space plays · esc returns ",
-            SCENES[scene],
-            if st.auto { "on" } else { "off" }
-        );
-        let shown: String = text.chars().take(usize::from(area.width)).collect();
-        buf.set_string(area.x, area.y + area.height - 1, shown, style);
-    }
 }
 
 #[cfg(test)]

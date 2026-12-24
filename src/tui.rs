@@ -207,7 +207,40 @@ pub(crate) enum Target {
     Viz,
     Diags,
     Help,
+    /// Does what a key does, so every key has something to click. `edit`
+    /// first puts the cursor in the notes, where the key belongs.
+    Press {
+        code: KeyCode,
+        ctrl: bool,
+        edit: bool,
+    },
+    /// Fill the open text box with this.
+    PromptText(String),
+    /// A knob's name: puts it back to the sound's own value.
+    KnobName(&'static str),
+    LevelReset(usize),
+    Title,
+    ClearSearch,
+    /// The heading over the owner's recordings: folds them away.
+    Samples,
+    /// The sound list's scroll bar; holds how far it goes.
+    BrowserScroll(usize),
+    /// A problem in the song, by the line it is on.
+    Problem(usize),
+    VizScene(usize),
+    /// The inside of a box, where a click does nothing.
+    Inert,
+    /// What lies outside a box: a click puts it away.
     Overlay,
+}
+
+/// The target for a plain key.
+pub(crate) const fn press(code: KeyCode) -> Target {
+    Target::Press {
+        code,
+        ctrl: false,
+        edit: false,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -423,6 +456,10 @@ pub(crate) struct App {
     pub view_seen: std::cell::Cell<(View, Instant)>,
     drag: Option<Hit>,
     last_click: Option<(Target, Instant)>,
+    /// When the pointer last moved: the visuals show their buttons then.
+    pub hover_at: Instant,
+    /// The owner's recordings are folded away in the sound list.
+    pub samples_shut: bool,
     quit_armed: Option<Instant>,
     delete_armed: Option<(usize, Instant)>,
 
@@ -543,6 +580,8 @@ impl App {
             view_seen: std::cell::Cell::new((View::Notes, now)),
             drag: None,
             last_click: None,
+            hover_at: Instant::now(),
+            samples_shut: false,
             quit_armed: None,
             delete_armed: None,
             meters: vec![0.0; crate::engine::MAX_CHANNELS],
@@ -1327,9 +1366,13 @@ impl App {
     }
 
     fn mouse(&mut self, m: MouseEvent) {
+        if self.hover != Some((m.column, m.row)) {
+            self.hover_at = Instant::now();
+        }
         self.hover = Some((m.column, m.row));
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) => {
+                let same_spot = (self.click).is_some_and(|(x, y, _)| (x, y) == (m.column, m.row));
                 self.click = Some((m.column, m.row, Instant::now()));
                 let top = self.hits_at(m.column, m.row).next().cloned();
                 if let Some(h) = top {
@@ -1337,8 +1380,17 @@ impl App {
                         *t == h.target && at.elapsed() < Duration::from_millis(450)
                     });
                     self.last_click = Some((h.target.clone(), Instant::now()));
+                    let slides = matches!(
+                        h.target,
+                        Target::Fader(_) | Target::Knob { .. } | Target::BrowserScroll(_)
+                    );
+                    if slides && double && same_spot && self.overlay == Overlay::None {
+                        // As in any mixer: twice on a fader puts it back.
+                        self.right_click(&h.target);
+                        return;
+                    }
                     self.click(&h, m.column, m.row, double);
-                    if matches!(h.target, Target::Fader(_) | Target::Knob { .. }) {
+                    if slides {
                         self.drag = Some(h);
                     }
                 }
@@ -1380,12 +1432,41 @@ impl App {
                 let (name, min, max, track) = (*name, *min, *max, self.track);
                 self.set_knob(track, name, knob_at(name, t, min, max), min, max);
             }
+            Target::BrowserScroll(max) => {
+                let from_top = (1.0 - vertical()) * *max as f32;
+                self.browser_scroll = from_top.round() as usize;
+            }
             _ => {}
         }
     }
 
     fn click(&mut self, h: &Hit, x: u16, y: u16, double: bool) {
+        if let Target::Press { code, ctrl, edit } = h.target {
+            // The key acts on what is under the list of keys.
+            if matches!(self.overlay, Overlay::Help | Overlay::Welcome) {
+                self.overlay = Overlay::None;
+                if code == KeyCode::Esc {
+                    return;
+                }
+            }
+            if edit {
+                self.view = View::Notes;
+                self.editing = true;
+            }
+            let mods = if ctrl {
+                KeyModifiers::CONTROL
+            } else {
+                KeyModifiers::NONE
+            };
+            self.key(KeyEvent::new(code, mods));
+            return;
+        }
         if let Some(mut p) = self.prompt.take() {
+            if let Target::PromptText(text) = &h.target {
+                p.text.clone_from(text);
+                self.keep_prompt(p);
+                return;
+            }
             if p.kind != PromptKind::Ask {
                 self.prompt = Some(p);
                 return;
@@ -1402,7 +1483,7 @@ impl App {
                     self.finish_prompt(p);
                     return;
                 }
-                Target::Overlay => {}
+                Target::Inert => {}
                 // A click outside the box puts it away and keeps the words.
                 _ => {
                     self.last_ask = p.text;
@@ -1415,15 +1496,22 @@ impl App {
         // A song opens; a device leaves the list up, to hear it and choose more.
         let choosing = matches!(
             h.target,
-            Target::OpenFile(_) | Target::Output(_) | Target::Buffer(_) | Target::Keyboard(_)
+            Target::OpenFile(_)
+                | Target::Output(_)
+                | Target::Buffer(_)
+                | Target::Keyboard(_)
+                | Target::Inert
         );
         if self.overlay != Overlay::None && !choosing {
             self.overlay = Overlay::None;
             return;
         }
         if self.viz.is_some() {
-            let scene = self.viz_state.borrow().shown();
-            self.set_scene((scene + 1) % viz::SCENES.len());
+            let scene = match h.target {
+                Target::VizScene(i) => i,
+                _ => (self.viz_state.borrow().shown() + 1) % viz::SCENES.len(),
+            };
+            self.set_scene(scene);
             return;
         }
         match h.target.clone() {
@@ -1450,7 +1538,27 @@ impl App {
             Target::Scale => {
                 self.wheel_target(&Target::Scale, 1);
             }
-            Target::Swing => self.say("scroll over swing to change it"),
+            Target::Swing => {
+                self.checkpoint();
+                self.song.swing = 0.5;
+                self.changed();
+                self.say("swing off: ◂ ▸ or scrolling brings it back");
+            }
+            Target::Title => {
+                self.open_prompt(PromptKind::Title, "song title", self.song.title.clone());
+            }
+            Target::ClearSearch => {
+                self.filter.clear();
+                self.browser_scroll = 0;
+            }
+            Target::Samples => self.samples_shut = !self.samples_shut,
+            Target::KnobName(name) => self.right_click(&Target::Knob {
+                name,
+                min: 0.0,
+                max: 0.0,
+            }),
+            Target::LevelReset(t) => self.right_click(&Target::Fader(t)),
+            Target::Problem(line) => self.go_to_line(line),
             Target::Save => self.save(),
             Target::Undo => self.undo(),
             Target::Tab(v) => self.view = v,
@@ -1643,10 +1751,15 @@ impl App {
             Target::Field(f) => {
                 self.wheel_target(&Target::Field(f), 1);
             }
-            Target::Fader(_) | Target::Knob { .. } => self.slide(h, x, y),
+            Target::Fader(_) | Target::Knob { .. } | Target::BrowserScroll(_) => {
+                self.slide(h, x, y);
+            }
             Target::Motion(knob) => self.open_motion(knob),
             Target::DuckBy => self.step_duck_by(1),
-            Target::MasterGain => self.say("scroll over the master gain to change it"),
+            Target::MasterGain => {
+                let back = -self.master_gain();
+                self.wheel_target(&Target::MasterGain, back as i32);
+            }
             Target::Diags => self.overlay = Overlay::Diags,
             Target::Help => self.overlay = Overlay::Help,
             Target::Devices => self.open_devices(),
@@ -1666,7 +1779,42 @@ impl App {
                 midi_off: i == 0,
                 ..self.prefs.clone()
             }),
-            Target::Browser | Target::Center | Target::Detail | Target::Overlay => {}
+            Target::Press { .. }
+            | Target::PromptText(_)
+            | Target::VizScene(_)
+            | Target::Inert
+            | Target::Browser
+            | Target::Center
+            | Target::Detail
+            | Target::Overlay => {}
+        }
+    }
+
+    /// Select what a line of the song describes.
+    fn go_to_line(&mut self, line: usize) {
+        if let Some(t) = self.song.insts.iter().position(|i| i.line == line) {
+            self.select_track(t);
+            self.view = View::Instrument;
+        } else if let Some(r) = self.song.rows.iter().position(|r| r.line == line) {
+            self.row = r;
+            self.sync_clip();
+        } else {
+            let found = self.song.patterns.iter().enumerate().find_map(|(p, pat)| {
+                let lane = pat.lanes.iter().position(|l| l.line == line);
+                (lane.is_some() || pat.line == line).then(|| (p, lane.unwrap_or(0)))
+            });
+            if let Some((p, lane)) = found {
+                self.view = View::Notes;
+                self.pattern = p;
+                self.cursor = Cursor {
+                    lane,
+                    ..Cursor::default()
+                };
+                if let Some(t) = self.lane_track(lane) {
+                    self.track = t;
+                }
+                self.clamp();
+            }
         }
     }
 
@@ -1852,7 +2000,18 @@ impl App {
                     }
                 });
             }
-            Target::Browser | Target::Sound(_) | Target::BrowserRole(_) | Target::Folder(_) => {
+            // Boxes keep the wheel from what they cover.
+            Target::Overlay | Target::Inert => {}
+            Target::OpenFile(_) => {
+                let last = self.files.len().saturating_sub(1) as i32;
+                self.file_at = (self.file_at as i32 - delta).clamp(0, last.max(0)) as usize;
+            }
+            Target::Browser
+            | Target::Samples
+            | Target::BrowserScroll(_)
+            | Target::Sound(_)
+            | Target::BrowserRole(_)
+            | Target::Folder(_) => {
                 self.browser_scroll = (self.browser_scroll as i32 - delta * 3).max(0) as usize;
             }
             Target::Nudge(inner, _) => return self.wheel_target(&inner.clone(), delta),
@@ -3752,6 +3911,8 @@ mod tests {
         let old = Instant::now()
             .checked_sub(Duration::from_secs(9))
             .unwrap_or_else(Instant::now);
+        // The pointer rests, so no buttons cover the picture.
+        app.hover_at = old;
         for scene in 0..viz::SCENES.len() {
             app.viz = Some((scene, old));
             app.viz_state.borrow_mut().pin(scene, false);
@@ -4146,5 +4307,150 @@ mod tests {
                 midi_off: false,
             }
         );
+    }
+
+    fn click_on(app: &mut App, target: &Target) {
+        screen(app, 150, 48);
+        let hit = (app.hits.iter().rev().find(|h| h.target == *target)).cloned();
+        let hit = hit.unwrap_or_else(|| panic!("nothing on screen for {target:?}"));
+        // What is on top there must be the thing itself.
+        let (x, y) = (hit.rect.x, hit.rect.y);
+        assert_eq!(app.hits_at(x, y).next().map(|h| &h.target), Some(target));
+        app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y));
+        app.mouse(mouse(MouseEventKind::Up(MouseButton::Left), x, y));
+    }
+
+    fn quiet_app() -> App {
+        let mut app = App::new(PathBuf::from("/nonexistent/x.doinu"), STARTER, false);
+        app.overlay = Overlay::None;
+        app
+    }
+
+    /// The whole of the keyboard's reach, without a keyboard.
+    #[test]
+    fn everything_can_be_done_with_the_mouse() {
+        let mut app = quiet_app();
+        click_on(&mut app, &press(KeyCode::Char('d')));
+        assert_eq!(app.song.rows.len(), 3);
+        click_on(&mut app, &Target::Undo);
+        assert_eq!(app.song.rows.len(), 2);
+        let redo = Target::Press {
+            code: KeyCode::Char('y'),
+            ctrl: true,
+            edit: false,
+        };
+        click_on(&mut app, &redo);
+        assert_eq!(app.song.rows.len(), 3);
+
+        // Text boxes confirm, cancel and take suggestions.
+        click_on(&mut app, &Target::Title);
+        assert!(app.prompt.is_some());
+        click_on(&mut app, &press(KeyCode::Esc));
+        assert!(app.prompt.is_none());
+        app.view = View::Mixer;
+        app.track = 3;
+        app.view = View::Instrument;
+        app.view_seen.set((View::Instrument, app.started));
+        std::thread::sleep(Duration::from_millis(250));
+        click_on(&mut app, &Target::Motion("reverb"));
+        let ideas: Vec<Target> = {
+            screen(&mut app, 150, 48);
+            (app.hits.iter().map(|h| h.target.clone()))
+                .filter(|t| matches!(t, Target::PromptText(_)))
+                .collect()
+        };
+        assert!(ideas.len() > 5, "{ideas:?}");
+        click_on(&mut app, &ideas[0]);
+        click_on(&mut app, &press(KeyCode::Enter));
+        assert!(app.motion("reverb").is_some());
+
+        // A knob's name puts it back.
+        app.set_knob(3, "reverb", 0.9, 0.0, 1.0);
+        click_on(&mut app, &Target::KnobName("reverb"));
+        assert_eq!(app.song.insts[3].opt("reverb"), None);
+
+        // Help is a page of buttons, and keys for the notes go to the notes.
+        click_on(&mut app, &Target::Help);
+        let accent = Target::Press {
+            code: KeyCode::Char('!'),
+            ctrl: false,
+            edit: true,
+        };
+        click_on(&mut app, &accent);
+        assert!(app.overlay == Overlay::None && app.editing);
+
+        // The visuals show their buttons while the pointer moves.
+        app.editing = false;
+        click_on(&mut app, &Target::Viz);
+        click_on(&mut app, &Target::VizScene(4));
+        assert_eq!(app.viz_state.borrow().shown(), 4);
+        click_on(&mut app, &press(KeyCode::Esc));
+        assert!(app.viz.is_none());
+        app.dirty = false;
+        click_on(&mut app, &press(KeyCode::Char('q')));
+        assert!(app.should_quit);
+    }
+
+    /// Every button inside every box, at a small and a large size.
+    #[test]
+    fn boxes_can_be_used_and_closed_with_the_mouse() {
+        for (w, h) in [(84, 24), (150, 48)] {
+            for overlay in [
+                Overlay::Welcome,
+                Overlay::Help,
+                Overlay::Diags,
+                Overlay::Open,
+                Overlay::Devices,
+            ] {
+                let open = || {
+                    let mut app = quiet_app();
+                    app.outputs = vec!["Built-in".into()];
+                    app.overlay = overlay;
+                    // Past the panel's opening animation, which hides controls.
+                    if let Some(at) = Instant::now().checked_sub(Duration::from_secs(5)) {
+                        app.view_seen.set((app.view, at));
+                    }
+                    app
+                };
+                let mut app = open();
+                let shown = screen(&mut app, w, h);
+                if let Ok(dir) = std::env::var("DOINU_SCREENS") {
+                    std::fs::write(format!("{dir}/{overlay:?}-{w}x{h}.txt"), &shown).unwrap();
+                }
+                let from = (app.hits.iter())
+                    .position(|h| h.target == Target::Overlay)
+                    .unwrap();
+                let count = app.hits.len();
+                let esc = press(KeyCode::Esc);
+                assert!(app.hits[from..].iter().any(|h| h.target == esc), "{shown}");
+                for i in from..count {
+                    let mut app = open();
+                    screen(&mut app, w, h);
+                    let hit = app.hits[i].clone();
+                    app.mouse(mouse(
+                        MouseEventKind::Down(MouseButton::Left),
+                        hit.rect.x,
+                        hit.rect.y,
+                    ));
+                    if hit.target == esc {
+                        assert_eq!(app.overlay, Overlay::None);
+                    }
+                    screen(&mut app, w, h);
+                    let (_, diags) = parse(&write(&app.song));
+                    let bad = diags.iter().find(|d| d.severity == Severity::Error);
+                    assert!(bad.is_none(), "{:?}: {bad:?}", hit.target);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_problem_leads_to_where_it_is() {
+        let mut app = quiet_app();
+        let line = app.song.patterns[1].lanes[0].line;
+        app.go_to_line(line);
+        assert_eq!((app.pattern, app.view), (1, View::Notes));
+        app.go_to_line(app.song.insts[2].line);
+        assert_eq!((app.track, app.view), (2, View::Instrument));
     }
 }

@@ -159,6 +159,10 @@ under the pointer does.
   water. Each frame is the last one bent and dimmed, the way the old
   media-player visualisers worked. Click for the next one.
 - **Export** (`ctrl-e`) writes the mix, stems and MIDI beside the song.
+- **Everything can be clicked.** The keys along the bottom and on the help page
+  are buttons, text boxes have OK and Cancel, knobs move from a menu of shapes,
+  a problem in the song opens the place it is about, and the visuals show their
+  controls when the pointer moves.
 - `space` plays, `tab` changes tab, `ctrl-s` saves, `ctrl-z` undoes, `?`
   lists the rest. A four-step welcome opens on start (`w` shows it again).
 
