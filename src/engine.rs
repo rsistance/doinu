@@ -22,6 +22,8 @@ const BLOCK: usize = 64;
 const STRING_LEN: usize = 4096;
 const PENDING: usize = 256;
 const VOICES_PER_CHANNEL: usize = 12;
+/// Gate of a note held by hand: longer than anyone holds a key.
+const HELD: i64 = i64::MAX / 2;
 
 /// Everything the engine needs to know about one instrument.
 #[derive(Clone, Debug)]
@@ -247,6 +249,15 @@ pub struct Shared {
     chan_reduction: [AtomicU32; MAX_CHANNELS],
     master_peak: [AtomicU32; 2],
     pub voices: AtomicU32,
+    /// Seconds between the engine writing a sound and the player hearing
+    /// it, as f32 bits; the audio device fills it in.
+    latency: AtomicU32,
+    /// Times the audio thread was too late and the sound broke up.
+    dropouts: AtomicU32,
+    /// The device went away or changed underneath the stream.
+    lost: AtomicBool,
+    /// Tempo now, as f32 bits.
+    bpm: AtomicU32,
     /// Gain reduction of the limiter, as f32 bits.
     limiter: AtomicU32,
     scope: [AtomicU32; SCOPE_LEN],
@@ -265,6 +276,10 @@ impl Default for Shared {
             chan_reduction: std::array::from_fn(|_| AtomicU32::new(0)),
             master_peak: [AtomicU32::new(0), AtomicU32::new(0)],
             voices: AtomicU32::new(0),
+            latency: AtomicU32::new(0),
+            dropouts: AtomicU32::new(0),
+            lost: AtomicBool::new(false),
+            bpm: AtomicU32::new(120.0f32.to_bits()),
             limiter: AtomicU32::new(1.0f32.to_bits()),
             scope: std::array::from_fn(|_| AtomicU32::new(0)),
             scope_pos: AtomicU32::new(0),
@@ -275,6 +290,38 @@ impl Default for Shared {
 impl Shared {
     pub fn beat(&self) -> f32 {
         f32::from_bits(self.beat.load(Ordering::Relaxed))
+    }
+
+    pub fn set_latency(&self, seconds: f32) {
+        self.latency.store(seconds.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn count_dropout(&self) {
+        self.dropouts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn dropouts(&self) -> u32 {
+        self.dropouts.load(Ordering::Relaxed)
+    }
+
+    pub fn lose_device(&self) {
+        self.lost.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the device went away since the last call.
+    pub fn take_lost(&self) -> bool {
+        self.lost.swap(false, Ordering::Relaxed)
+    }
+
+    pub fn latency(&self) -> f32 {
+        f32::from_bits(self.latency.load(Ordering::Relaxed))
+    }
+
+    /// The beat the player is hearing: behind [`Self::beat`] by the latency,
+    /// so below zero when a row has only just begun.
+    pub fn heard_beat(&self) -> f32 {
+        let bpm = f32::from_bits(self.bpm.load(Ordering::Relaxed));
+        self.beat() - self.latency() * bpm / 60.0
     }
 
     /// Peak of a channel since the last call.
@@ -787,6 +834,25 @@ impl Engine {
         }
     }
 
+    /// A key goes down: the note sounds until [`Self::note_off`].
+    pub fn note_on(&mut self, chan: usize, pitch: f32, vel: f32) {
+        if chan < self.program.channels.len() {
+            self.start_voice(chan, pitch, vel, HELD, false);
+        }
+    }
+
+    pub fn note_off(&mut self, chan: usize, pitch: f32) {
+        let Some(tune) = self.channel(chan).map(|c| c.tune) else {
+            return;
+        };
+        for v in &mut self.voices {
+            // Only notes held by hand; the song's own look after themselves.
+            if v.chan == chan && v.gate > HELD / 2 && (v.pitch - pitch - tune).abs() < 0.01 {
+                v.gate = 0;
+            }
+        }
+    }
+
     /// Install a sound that is not part of the song, for auditioning. Returns
     /// the previous one to be dropped off the audio thread.
     pub fn set_preview(&mut self, channel: Option<Box<Channel>>) -> Option<Box<Channel>> {
@@ -984,6 +1050,9 @@ impl Engine {
         }
         self.shared.playing.store(self.playing, Ordering::Relaxed);
         self.shared.row.store(self.row as u32, Ordering::Relaxed);
+        self.shared
+            .bpm
+            .store(self.tempo().to_bits(), Ordering::Relaxed);
         self.shared
             .beat
             .store((self.beat as f32).to_bits(), Ordering::Relaxed);
@@ -1343,5 +1412,32 @@ mod tests {
         assert!(mv(&[0.0, 10.0], Curve::Fast).line(0.5) > 5.0);
         // Halfway from 100 Hz to 10 kHz is 1 kHz to the ear.
         assert!((mv(&[100.0, 10_000.0], Curve::Line).ratio(0.5, 20.0) - 1000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_held_key_sounds_until_it_is_let_go() {
+        let song = crate::parse::load(
+            "inst o keys.house human=0 tune=2 reverb=0 delay=0\npattern a\n  o .\n",
+        )
+        .unwrap();
+        let mut e = Engine::new(48_000.0, Arc::new(Shared::default()));
+        drop(e.load(Arc::new(crate::compile::compile(&song))));
+        let mut out = vec![0.0f32; 96_000];
+        let mut second = |e: &mut Engine| {
+            e.process(&mut out, 2);
+            out[48_000..].iter().fold(0.0f32, |m, x| m.max(x.abs()))
+        };
+        e.note_on(0, 60.0, 0.8);
+        e.note_on(0, 64.0, 0.8);
+        for _ in 0..4 {
+            assert!(second(&mut e) > 0.01);
+        }
+        e.note_off(0, 60.0);
+        second(&mut e);
+        assert_eq!(e.active_voices(), 1);
+        e.note_off(0, 64.0);
+        second(&mut e);
+        second(&mut e);
+        assert_eq!(e.active_voices(), 0);
     }
 }

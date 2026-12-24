@@ -366,6 +366,7 @@ pub(super) fn draw(app: &App, f: &mut Frame, hits: &mut Vec<Hit>) {
         Overlay::Help => help(&mut p, area),
         Overlay::Diags => diags(app, &mut p, area),
         Overlay::Open => open_list(app, &mut p, area),
+        Overlay::Devices => devices(app, &mut p, area),
     }
     // A song from Claude washes down the screen as it lands.
     if let Some(at) = app.arrived {
@@ -671,7 +672,7 @@ fn top_bar(app: &App, p: &mut Painter, r: Rect) {
     } else {
         ""
     };
-    let used = ask.chars().count() + export.chars().count() + visuals.chars().count() + 31;
+    let used = ask.chars().count() + export.chars().count() + visuals.chars().count() + 35;
     let mut rx = r.width.saturating_sub(used as u16 + 1);
     // The ask button breathes; while Claude works a light runs across it.
     let glow = 0.5 + 0.5 * (p.t * 2.2).sin();
@@ -708,6 +709,13 @@ fn top_bar(app: &App, p: &mut Painter, r: Rect) {
     if !export.is_empty() {
         rx = p.button(rx, 0, export, TEXT, LINE, Target::Export) + 1;
     }
+    // Lit while a keyboard is connected.
+    let gear = if app.listening().is_empty() {
+        TEXT
+    } else {
+        GREEN
+    };
+    rx = p.button(rx, 0, " ⚙ ", gear, LINE, Target::Devices) + 1;
     let (sfg, sbg) = if app.dirty {
         (BLACK, AMBER)
     } else {
@@ -2949,6 +2957,8 @@ fn tip(app: &App, target: &Target) -> Option<String> {
         Target::DropBar => "Remove the selected lane's last bar".into(),
         Target::Diags => "Show what `doinu check` found in the song".into(),
         Target::Help => "Every key and mouse gesture".into(),
+        Target::Devices => "Choose the sound card, its buffer size and the MIDI keyboard (ctrl-a)".into(),
+        Target::Buffer(_) => "Smaller answers your keys sooner; larger is safer against crackling".into(),
         Target::Open => "Open another song from this folder (ctrl-o)".into(),
         Target::OpenFile(_) => "Open this song".into(),
         Target::Tab(View::Notes) => "Write notes for the selected block".into(),
@@ -3140,6 +3150,7 @@ fn help(p: &mut Painter, area: Rect) {
         ("Ctrl-S  Ctrl-Z  Ctrl-Y", "save, undo, redo"),
         ("Ctrl-R", "reload the file from disk"),
         ("C  or  Ctrl-P", "ask Claude to write or change the song"),
+        ("Ctrl-A", "choose the sound card and the MIDI keyboard"),
         ("Ctrl-E", "export the mix, stems and MIDI for a DAW"),
         ("V", "full-screen visuals that follow the music"),
         ("T", "rename the song          Q  quit"),
@@ -3303,6 +3314,102 @@ fn open_list(app: &App, p: &mut Painter, area: Rect) {
         r.y + r.height - 2,
         r.x + r.width - 2,
         "click or ↑ ↓ Enter · esc closes · `doinu ask FILE \"…\" --new` writes a new one",
+        Style::default().fg(col(MUTED)).bg(col(RAISED)),
+    );
+}
+
+/// Sound card, buffer size and MIDI keyboard.
+fn devices(app: &App, p: &mut Painter, area: Rect) {
+    let w = 74.min(area.width.saturating_sub(4)).max(30);
+    let h = ((app.outputs.len() + app.inputs.len()) as u16 + 14).min(area.height.saturating_sub(2));
+    let r = rect((area.width - w) / 2, (area.height - h) / 2, w, h);
+    p.hit(area, Target::Overlay);
+    p.fill(r, RAISED);
+    p.fill(rect(r.x, r.y, r.width, 1), AMBER);
+    p.bold(r.x + 2, r.y, "sound card and keyboard", BLACK, AMBER);
+    let bottom = r.y + r.height - 2;
+    let mut y = r.y + 2;
+    let mut row = |p: &mut Painter, text: &str, on: bool, target: Option<Target>| {
+        if y >= bottom {
+            return;
+        }
+        match target {
+            None => {
+                p.text(r.x + 2, y, text, MUTED, RAISED);
+            }
+            Some(target) => {
+                let line = rect(r.x + 1, y, r.width - 2, 1);
+                let bg = if p.hovered(line) {
+                    mix(RAISED, WHITE, 0.12)
+                } else {
+                    RAISED
+                };
+                p.fill(line, bg);
+                let (mark, fg) = if on { ("●", GREEN) } else { ("○", TEXT) };
+                p.text(r.x + 3, y, mark, fg, bg);
+                p.text(r.x + 5, y, &fit(text, usize::from(r.width) - 8), fg, bg);
+                p.hit(line, target);
+            }
+        }
+        y += 1;
+    };
+    let prefs = &app.prefs;
+    row(p, "play through", false, None);
+    row(
+        p,
+        "the system's default",
+        prefs.output.is_none(),
+        Some(Target::Output(0)),
+    );
+    for (i, name) in app.outputs.iter().enumerate() {
+        let on = prefs.output.as_ref() == Some(name);
+        row(p, name, on, Some(Target::Output(i + 1)));
+    }
+    row(p, "", false, None);
+    row(p, "listen to", false, None);
+    row(p, "no keyboard", prefs.midi_off, Some(Target::Keyboard(0)));
+    let all = !prefs.midi_off && prefs.midi.is_none();
+    row(p, "every keyboard", all, Some(Target::Keyboard(1)));
+    for (i, name) in app.inputs.iter().enumerate() {
+        let on = !prefs.midi_off && prefs.midi.as_ref() == Some(name);
+        row(p, name, on, Some(Target::Keyboard(i + 2)));
+    }
+    row(p, "", false, None);
+    if y < bottom {
+        let mut x = p.text(r.x + 2, y, "buffer ", MUTED, RAISED);
+        let sizes = std::iter::once(None).chain(crate::devices::BUFFERS.map(Some));
+        for size in sizes {
+            let (fg, bg) = if prefs.buffer == size {
+                (BLACK, GREEN)
+            } else {
+                (TEXT, LINE)
+            };
+            let label = size.map_or(" auto ".to_string(), |b| format!(" {b} "));
+            if x + label.len() as u16 + 1 < r.x + r.width {
+                x = p.button(x, y, &label, fg, bg, Target::Buffer(size)) + 1;
+            }
+        }
+    }
+    let about = match &app.audio {
+        Some(a) => {
+            let broke = match a.shared.dropouts() {
+                0 => "esc closes".to_string(),
+                n => format!("{n} dropouts: a larger buffer helps"),
+            };
+            format!(
+                "{} · {:.0} Hz · {:.0} ms behind your hands · {broke}",
+                a.device,
+                a.sample_rate,
+                a.shared.latency() * 1000.0
+            )
+        }
+        None => "no sound card in use · esc closes".into(),
+    };
+    p.text_in(
+        r.x + 2,
+        bottom,
+        r.x + r.width - 2,
+        &about,
         Style::default().fg(col(MUTED)).bg(col(RAISED)),
     );
 }

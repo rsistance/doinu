@@ -8,7 +8,7 @@ mod viz;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -24,7 +24,9 @@ use crate::ai;
 use crate::analyze::lint;
 use crate::audio::{Audio, Cmd};
 use crate::compile::{build_channel, compile, resolver};
+use crate::devices::Prefs;
 use crate::engine::{PlayMode, Program};
+use crate::live::{Keyboards, LiveNote, Played};
 use crate::model::{Cell, Diag, Pitch, Severity, Song, Step};
 use crate::parse::parse;
 use crate::sounds::{self, CHANNEL_KNOBS, Role};
@@ -194,6 +196,13 @@ pub(crate) enum Target {
     Open,
     /// Open entry N of that list.
     OpenFile(usize),
+    /// Show the sound card and MIDI choices.
+    Devices,
+    /// Entry N of the sound cards; 0 is the system's default.
+    Output(usize),
+    Buffer(Option<u32>),
+    /// 0 is none, 1 is all, then one by one.
+    Keyboard(usize),
     /// Turn the full-screen visuals on, or step to the next picture.
     Viz,
     Diags,
@@ -215,6 +224,8 @@ pub(crate) enum Overlay {
     Diags,
     /// The list of songs to open.
     Open,
+    /// Sound card, buffer size and MIDI keyboard.
+    Devices,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -252,6 +263,15 @@ pub(crate) struct Cursor {
     pub lane: usize,
     pub bar: usize,
     pub step: usize,
+}
+
+/// A step that recording wrote, and the beat it was played on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Written {
+    pattern: usize,
+    lane: usize,
+    /// Counted through the lane's bars.
+    step: usize,
 }
 
 /// A song on disk, as the open list shows it.
@@ -450,6 +470,16 @@ pub(crate) struct App {
     pub open_folders: Vec<String>,
     taps: Vec<Instant>,
     export: Option<mpsc::Receiver<String>>,
+    pub prefs: Prefs,
+    /// What the device list shows, read when it opens.
+    pub outputs: Vec<String>,
+    pub inputs: Vec<String>,
+    keyboards: Option<Keyboards>,
+    played: Option<mpsc::Receiver<Played>>,
+    /// The channel a MIDI keyboard plays.
+    target: Arc<AtomicU32>,
+    /// Keys held now, with where recording put each.
+    held: Vec<(u8, usize, Option<Written>)>,
     /// No sound card, no files written, no programs started: tests.
     headless: bool,
 }
@@ -463,7 +493,12 @@ impl App {
             diags.extend(lint(&song));
         }
         let program = Arc::new(compile(&song));
-        let (audio, audio_error) = match with_audio.then(Audio::start) {
+        let prefs = if with_audio {
+            Prefs::load()
+        } else {
+            Prefs::default()
+        };
+        let (audio, audio_error) = match with_audio.then(|| Audio::start(&prefs)) {
             Some(Ok(a)) => (Some(a), None),
             Some(Err(e)) => (None, Some(format!("{e:#}"))),
             None => (None, None),
@@ -541,11 +576,19 @@ impl App {
             open_folders: Vec::new(),
             taps: Vec::new(),
             export: None,
+            prefs,
+            outputs: Vec::new(),
+            inputs: Vec::new(),
+            keyboards: None,
+            played: None,
+            target: Arc::new(AtomicU32::new(0)),
+            held: Vec::new(),
             headless: !with_audio,
         };
         let program = Arc::clone(&app.program);
         app.send(Cmd::Load(program));
         app.sync_clip();
+        app.connect_keyboards();
         if with_audio {
             app.overlay = Overlay::Welcome;
         }
@@ -1369,7 +1412,12 @@ impl App {
             self.prompt = Some(p);
             return;
         }
-        if self.overlay != Overlay::None {
+        // A song opens; a device leaves the list up, to hear it and choose more.
+        let choosing = matches!(
+            h.target,
+            Target::OpenFile(_) | Target::Output(_) | Target::Buffer(_) | Target::Keyboard(_)
+        );
+        if self.overlay != Overlay::None && !choosing {
             self.overlay = Overlay::None;
             return;
         }
@@ -1601,6 +1649,23 @@ impl App {
             Target::MasterGain => self.say("scroll over the master gain to change it"),
             Target::Diags => self.overlay = Overlay::Diags,
             Target::Help => self.overlay = Overlay::Help,
+            Target::Devices => self.open_devices(),
+            Target::Output(i) => {
+                let output = i.checked_sub(1).and_then(|i| self.outputs.get(i).cloned());
+                self.use_devices(Prefs {
+                    output,
+                    ..self.prefs.clone()
+                });
+            }
+            Target::Buffer(buffer) => self.use_devices(Prefs {
+                buffer,
+                ..self.prefs.clone()
+            }),
+            Target::Keyboard(i) => self.use_devices(Prefs {
+                midi: i.checked_sub(2).and_then(|i| self.inputs.get(i).cloned()),
+                midi_off: i == 0,
+                ..self.prefs.clone()
+            }),
             Target::Browser | Target::Center | Target::Detail | Target::Overlay => {}
         }
     }
@@ -2049,9 +2114,14 @@ impl App {
         self.key_hits
             .retain(|(_, _, at)| at.elapsed() < Duration::from_millis(400));
         self.key_hits.push((track, pitch, Instant::now()));
-        if self.view != View::Notes {
-            return;
+        if self.view == View::Notes {
+            self.write_key(pitch);
         }
+    }
+
+    /// Put a key on the step under the cursor and move on.
+    fn write_key(&mut self, pitch: i32) {
+        let track = self.track;
         let c = self.cursor;
         let Some(lane) = self
             .song
@@ -2064,17 +2134,7 @@ impl App {
         if self.song.inst(&lane.inst) != Some(track) || self.lane_is_drum_at(lane) {
             return;
         }
-        // In the key it is written as a degree, so the song still transposes.
-        let res = resolver(&self.song, track, lane);
-        let rel = pitch - res.base - self.song.key.root_offset() - res.transpose;
-        let n = self.song.key.scale.len() as i32;
-        let note = (1..=n)
-            .find(|d| self.song.key.degree(*d) == rel.rem_euclid(12))
-            .map_or(Pitch::Abs(pitch - res.transpose), |degree| Pitch::Degree {
-                degree,
-                alter: 0,
-                octave: rel.div_euclid(12),
-            });
+        let note = self.spell(track, lane, pitch);
         self.editing = true;
         if edit::step_mut(&mut self.song, self.pattern, c.lane, c.bar, c.step).is_none() {
             return;
@@ -2085,6 +2145,20 @@ impl App {
         }
         self.changed();
         self.advance(1);
+    }
+
+    /// In the key a note is written as a degree, so the song still transposes.
+    fn spell(&self, track: usize, lane: &crate::model::Lane, pitch: i32) -> Pitch {
+        let res = resolver(&self.song, track, lane);
+        let rel = pitch - res.base - self.song.key.root_offset() - res.transpose;
+        let n = self.song.key.scale.len() as i32;
+        (1..=n)
+            .find(|d| self.song.key.degree(*d) == rel.rem_euclid(12))
+            .map_or(Pitch::Abs(pitch - res.transpose), |degree| Pitch::Degree {
+                degree,
+                alter: 0,
+                octave: rel.div_euclid(12),
+            })
     }
 
     fn toggle_pad_rec(&mut self) {
@@ -2123,48 +2197,239 @@ impl App {
         if !(self.pad_rec && self.playing) {
             return;
         }
+        let (row, beat) = (
+            self.play_row,
+            self.audio
+                .as_ref()
+                .map_or(self.play_beat, |a| a.shared.heard_beat()),
+        );
         self.checkpoint();
-        let row = self.play_row;
-        let place = edit::clip_at(&self.song, row, track).or_else(|| {
+        let cell = if drum {
+            Cell::Hit
+        } else {
+            Cell::Notes(vec![Pitch::Tone {
+                index: 1,
+                octave: 0,
+            }])
+        };
+        self.record(track, row, beat, cell, None);
+    }
+
+    /// Write a hit or a note at the step nearest to `beat` of a section,
+    /// making room for it when the instrument is not in that section yet.
+    fn record(
+        &mut self,
+        track: usize,
+        row: usize,
+        beat: f32,
+        cell: Cell,
+        vel: Option<u8>,
+    ) -> Option<Written> {
+        let (pattern, lane) = edit::clip_at(&self.song, row, track).or_else(|| {
             let pattern = edit::create_clip(&mut self.song, row, track)?;
             Some((pattern, edit::add_lane(&mut self.song, pattern, track)?))
-        });
+        })?;
         let bpb = self.song.beats_per_bar as f32;
-        let beat = self.play_beat;
-        let Some((pattern, lane)) = place else {
+        let l = (self.song.patterns.get_mut(pattern)).and_then(|p| p.lanes.get_mut(lane))?;
+        let step = nearest_step(l, beat / bpb)?;
+        let s = l.bars.iter_mut().flatten().nth(step)?;
+        match (&mut s.cell, cell) {
+            // Keys struck together are a chord, not the last of them.
+            (Cell::Notes(there), Cell::Notes(new)) if vel.is_some() => {
+                for n in new {
+                    if !there.contains(&n) {
+                        there.push(n);
+                    }
+                }
+            }
+            (_, cell) => *s = Step::new(cell),
+        }
+        if vel.is_some() {
+            s.vel = vel;
+        }
+        self.changed();
+        Some(Written {
+            pattern,
+            lane,
+            step,
+        })
+    }
+
+    // ── devices ──────────────────────────────────────────────────────────
+
+    fn open_devices(&mut self) {
+        if !self.headless {
+            self.outputs = crate::devices::outputs();
+            self.inputs = crate::live::inputs();
+        }
+        self.overlay = Overlay::Devices;
+    }
+
+    /// Take a new choice of devices into use and remember it.
+    fn use_devices(&mut self, prefs: Prefs) {
+        let sound = (&prefs.output, prefs.buffer) != (&self.prefs.output, self.prefs.buffer);
+        self.prefs = prefs;
+        if self.headless {
+            return;
+        }
+        if let Some(Err(e)) = Prefs::path().map(|p| self.prefs.save(&p)) {
+            self.say(format!("the choice is not remembered: {e}"));
+        }
+        self.keyboards = None;
+        if sound || self.audio.is_none() {
+            // Let go of the old device before asking for the new one.
+            self.audio = None;
+            match Audio::start(&self.prefs) {
+                Ok(a) => {
+                    self.say(format!("playing through {}", a.device));
+                    self.audio = Some(a);
+                    self.audio_error = None;
+                    self.send(Cmd::Load(Arc::clone(&self.program)));
+                    self.apply_mutes();
+                }
+                Err(e) => {
+                    self.say(format!("no audio: {e:#}"));
+                    self.audio_error = Some(format!("{e:#}"));
+                }
+            }
+            self.playing = false;
+        }
+        self.connect_keyboards();
+    }
+
+    fn connect_keyboards(&mut self) {
+        let Some(audio) = &mut self.audio else {
             return;
         };
-        let Some(l) = self
-            .song
-            .patterns
-            .get_mut(pattern)
-            .and_then(|p| p.lanes.get_mut(lane))
+        if audio.fell_back {
+            self.message = format!(
+                "{} is not connected; playing through {}",
+                self.prefs.output.as_deref().unwrap_or("the chosen device"),
+                audio.device
+            );
+            self.message_at = Instant::now();
+        }
+        // A ring serves one set of keyboards; a new set needs a new one.
+        let ring = match audio.live.take() {
+            Some(r) => r,
+            None => {
+                let (tx, rx) = rtrb::RingBuffer::new(256);
+                audio.send(Cmd::Keyboards(rx));
+                tx
+            }
+        };
+        let (tx, rx) = mpsc::channel();
+        self.played = Some(rx);
+        self.held.clear();
+        self.keyboards = Some(Keyboards::open(
+            &self.prefs,
+            ring,
+            &audio.shared,
+            &self.target,
+            tx,
+        ));
+    }
+
+    /// The keyboards being listened to.
+    pub fn listening(&self) -> Vec<&str> {
+        self.keyboards.as_ref().map_or(Vec::new(), Keyboards::names)
+    }
+
+    fn poll_keyboards(&mut self) {
+        self.target.store(self.track as u32, Ordering::Relaxed);
+        let played: Vec<Played> = (self.played.as_ref())
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default();
+        for p in played {
+            self.played_note(p);
+        }
+    }
+
+    /// A key of a MIDI keyboard moved: show it and, when recording or
+    /// writing steps, put it in the song.
+    fn played_note(&mut self, p: Played) {
+        match p.note {
+            LiveNote::On { chan, pitch, vel } => {
+                self.key_hits
+                    .retain(|(_, _, at)| at.elapsed() < Duration::from_millis(400));
+                self.key_hits.push((chan, i32::from(pitch), Instant::now()));
+                if let Some(slot) = self.pad_hit.get_mut(chan) {
+                    *slot = Some(Instant::now());
+                }
+                let mut written = None;
+                if self.pad_rec && self.playing {
+                    // A chord is one thing to undo.
+                    if self.held.is_empty() {
+                        self.checkpoint();
+                    }
+                    let cell = self.written_as(chan, p.row, i32::from(pitch));
+                    let vel = (vel * 127.0).round().clamp(1.0, 127.0) as u8;
+                    written = self.record(chan, p.row, p.beat, cell, Some(vel));
+                } else if self.editing && !self.playing && self.view == View::Notes {
+                    self.write_key(i32::from(pitch));
+                }
+                self.held.push((pitch, chan, written));
+            }
+            LiveNote::Off { pitch, chan } => {
+                let Some(i) = self.held.iter().position(|h| (h.0, h.1) == (pitch, chan)) else {
+                    return;
+                };
+                if let (_, _, Some(w)) = self.held.remove(i) {
+                    self.hold_until(w, p.beat);
+                }
+            }
+        }
+    }
+
+    /// How a key is written for an instrument: a hit for a drum, a degree
+    /// when it is in the song's key, else the note itself.
+    fn written_as(&self, track: usize, row: usize, pitch: i32) -> Cell {
+        let drum = (self.song.insts.get(track))
+            .and_then(|i| sounds::find(&i.sound))
+            .is_none_or(|s| s.patch.is_unpitched());
+        if drum {
+            return Cell::Hit;
+        }
+        let new = crate::model::Lane {
+            inst: self.song.insts[track].name.clone(),
+            bars: Vec::new(),
+            opts: Vec::new(),
+            line: 0,
+        };
+        let lane = edit::clip_at(&self.song, row, track)
+            .and_then(|(p, l)| self.song.patterns.get(p)?.lanes.get(l))
+            .unwrap_or(&new);
+        Cell::Notes(vec![self.spell(track, lane, pitch)])
+    }
+
+    /// A key let go: the steps from its note to here hold it.
+    fn hold_until(&mut self, w: Written, beat: f32) {
+        let bpb = self.song.beats_per_bar as f32;
+        let Some(l) = (self.song.patterns.get_mut(w.pattern)).and_then(|p| p.lanes.get_mut(w.lane))
         else {
             return;
         };
-        if l.bars.is_empty() {
+        let Some(end) = nearest_step(l, beat / bpb) else {
             return;
+        };
+        let steps = l.bars.iter().map(Vec::len).sum::<usize>();
+        let mut at = (w.step + 1) % steps.max(1);
+        let mut changed = false;
+        while at != end && at != w.step {
+            let Some(s) = l.bars.iter_mut().flatten().nth(at) else {
+                break;
+            };
+            // Another note already starts here.
+            if !matches!(s.cell, Cell::Rest | Cell::Hold) {
+                break;
+            }
+            *s = Step::new(Cell::Hold);
+            changed = true;
+            at = (at + 1) % steps;
         }
-        let bars = l.bars.len();
-        let mut bar = (beat / bpb) as usize % bars;
-        let steps = l.bars[bar].len().max(1);
-        let mut step = ((beat % bpb) / bpb * steps as f32).round() as usize;
-        if step >= steps {
-            // Just before the bar line belongs to the next bar's first step.
-            step = 0;
-            bar = (bar + 1) % bars;
+        if changed {
+            self.changed();
         }
-        if let Some(s) = l.bars[bar].get_mut(step) {
-            *s = Step::new(if drum {
-                Cell::Hit
-            } else {
-                Cell::Notes(vec![Pitch::Tone {
-                    index: 1,
-                    octave: 0,
-                }])
-            });
-        }
-        self.changed();
     }
 
     /// Show a full-screen picture; keep the iris open when only the scene changes.
@@ -2717,6 +2982,7 @@ impl App {
             KeyCode::Char('r') if ctrl => self.watch_file(true),
             KeyCode::Char('p') if ctrl => self.open_ask(),
             KeyCode::Char('e') if ctrl => self.export(),
+            KeyCode::Char('a') if ctrl => self.open_devices(),
             KeyCode::Char('c') if !self.editing => self.open_ask(),
             KeyCode::Char('v') if !self.editing => self.set_scene(self.last_scene),
             KeyCode::Char('q') => {
@@ -2957,6 +3223,11 @@ impl App {
         let (l, r) = shared.take_master_peak();
         self.master = (l.max(self.master.0 * 0.85), r.max(self.master.1 * 0.85));
         shared.scope(&mut self.scope);
+        if shared.take_lost() {
+            // Unplugged: carry on with whatever there is now.
+            self.audio = None;
+            self.use_devices(self.prefs.clone());
+        }
     }
 }
 
@@ -2978,6 +3249,21 @@ fn knob_at(name: &str, t: f32, min: f32, max: f32) -> f32 {
     } else {
         min + t * (max - min)
     }
+}
+
+/// The step of a lane nearest to a time in bars, counted through the lane.
+/// Past the last step's middle is the first step again: the lane loops.
+fn nearest_step(lane: &crate::model::Lane, bars: f32) -> Option<usize> {
+    let count = lane.bars.len();
+    if count == 0 {
+        return None;
+    }
+    let at = bars.rem_euclid(count as f32);
+    let bar = (at as usize).min(count - 1);
+    let steps = lane.bars[bar].len();
+    let before: usize = lane.bars[..bar].iter().map(Vec::len).sum();
+    let total: usize = lane.bars.iter().map(Vec::len).sum();
+    (total > 0).then(|| (before + (at.fract() * steps as f32).round() as usize) % total)
 }
 
 fn modified(path: &std::path::Path) -> Option<SystemTime> {
@@ -3036,6 +3322,7 @@ fn main_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<(
     let mut last_watch = Instant::now();
     while !app.should_quit {
         app.poll_audio();
+        app.poll_keyboards();
         app.poll_ai();
         app.poll_export();
         if last_watch.elapsed() > Duration::from_millis(300) {
@@ -3557,7 +3844,16 @@ mod tests {
         app.dirty = true;
         app.open_file(two);
         assert_eq!(app.song.title, "First");
-        app.open_file(two);
+        screen(&mut app, 120, 40);
+        let hit = (app.hits.iter().rev())
+            .find(|h| h.target == Target::OpenFile(two))
+            .cloned()
+            .unwrap();
+        app.mouse(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            hit.rect.x,
+            hit.rect.y,
+        ));
         assert_eq!(app.song.title, "Second");
         assert!(!app.dirty && app.overlay == Overlay::None && app.path.ends_with("ep/two.doinu"));
         std::fs::remove_dir_all(&dir).ok();
@@ -3746,5 +4042,109 @@ mod tests {
         assert!(app.song.rows.iter().all(|r| r.sweeps.is_empty()));
         assert!(app.song.insts.iter().all(|i| i.duck_by.is_none()));
         clean(&app);
+    }
+
+    #[test]
+    fn a_keyboard_records_chords_with_length_and_loudness() {
+        let mut app = App::new(PathBuf::from("/nonexistent/x.doinu"), STARTER, false);
+        app.overlay = Overlay::None;
+        let track = app.song.inst("bass").unwrap();
+        app.track = track;
+        app.row = 1;
+        (app.playing, app.pad_rec) = (true, true);
+        let (pattern, lane) = edit::clip_at(&app.song, 1, track).unwrap();
+        for bar in &mut app.song.patterns[pattern].lanes[lane].bars {
+            *bar = vec![Step::rest(); 16];
+        }
+        let before = app.undo.len();
+        let key = |app: &mut App, pitch: u8, on: bool, beat: f32| {
+            let note = if on {
+                LiveNote::On {
+                    chan: track,
+                    pitch,
+                    vel: 0.5,
+                }
+            } else {
+                LiveNote::Off { chan: track, pitch }
+            };
+            app.played_note(Played { note, row: 1, beat });
+        };
+        // Two keys, a little late, held for one beat.
+        key(&mut app, 45, true, 1.05);
+        key(&mut app, 48, true, 1.07);
+        key(&mut app, 45, false, 2.02);
+        key(&mut app, 48, false, 2.03);
+        let cells = |app: &App| -> Vec<Step> {
+            app.song.patterns[pattern].lanes[lane]
+                .bars
+                .iter()
+                .flatten()
+                .cloned()
+                .collect()
+        };
+        let c = cells(&app);
+        assert!(
+            matches!(&c[4].cell, Cell::Notes(n) if n.len() == 2),
+            "{:?}",
+            c[4]
+        );
+        assert_eq!(c[4].vel, Some(64));
+        assert!(c[5..8].iter().all(|s| s.cell == Cell::Hold));
+        assert_eq!(c[8].cell, Cell::Rest);
+        // One chord, one undo.
+        assert_eq!(app.undo.len(), before + 1);
+        // Heard just before the section began: the end of the loop.
+        key(&mut app, 45, true, -0.25);
+        assert!(matches!(cells(&app).last().unwrap().cell, Cell::Notes(_)));
+        let (_, diags) = parse(&write(&app.song));
+        assert!(
+            diags.iter().all(|d| d.severity != Severity::Error),
+            "{diags:?}"
+        );
+    }
+
+    #[test]
+    fn the_device_list_shows_and_takes_choices() {
+        let mut app = App::new(PathBuf::from("/nonexistent/x.doinu"), STARTER, false);
+        app.overlay = Overlay::None;
+        app.outputs = vec!["Built-in".into(), "Scarlett 2i2".into()];
+        app.inputs = vec!["Keystation".into()];
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        let shown = screen(&mut app, 120, 40);
+        assert!(
+            shown.contains("Scarlett 2i2") && shown.contains("Keystation"),
+            "{shown}"
+        );
+        if let Ok(dir) = std::env::var("DOINU_SCREENS") {
+            std::fs::write(format!("{dir}/devices-120x40.txt"), &shown).unwrap();
+        }
+        for target in [
+            Target::Output(2),
+            Target::Buffer(Some(64)),
+            Target::Keyboard(2),
+        ] {
+            screen(&mut app, 120, 40);
+            let hit = app
+                .hits
+                .iter()
+                .rev()
+                .find(|h| h.target == target)
+                .cloned()
+                .unwrap();
+            app.mouse(mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                hit.rect.x,
+                hit.rect.y,
+            ));
+        }
+        assert_eq!(
+            app.prefs,
+            Prefs {
+                output: Some("Scarlett 2i2".into()),
+                buffer: Some(64),
+                midi: Some("Keystation".into()),
+                midi_off: false,
+            }
+        );
     }
 }

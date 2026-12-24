@@ -145,7 +145,12 @@ under the pointer does.
 - **Whole-line tools** under the notes: move a line up or down a scale step
   or an octave, slide it earlier or later, reverse it, double its length,
   humanise its loudness, clear it. One click each, all undoable.
-- **Pads**: a fourth tab with sixteen pads, one per instrument, played with
+- **MIDI keyboard**: plug one in and it plays the selected instrument, with
+  velocity and sustain pedal. While a block is being edited each key fills the
+  next step; with **Rec** armed and the song playing, chords are written with
+  their length and loudness. **⚙** (`ctrl-a`) picks the sound card, the buffer
+  size and the keyboard; `doinu devices` lists them.
+- **Pads**: a tab with sixteen pads, one per instrument, played with
   the mouse or `1234 QWER ASDF ZXCV`. Arm **Rec**, press play, and what you
   drum is written into the playing section, snapped to the grid.
 - **Visuals** (`v`): the whole window becomes a dark, slow-moving picture
@@ -174,7 +179,7 @@ engine plays your own.
 
 - Splitting an existing recording into stems, time-stretching a sample
   without changing its pitch.
-- MIDI in: a keyboard or controller. Choosing the audio device.
+- MIDI pitch bend and knobs; MIDI clock and Ableton Link.
 - Audio files other than WAV.
 - First and second endings; tempo that glides from one value to another.
 
