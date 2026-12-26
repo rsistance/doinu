@@ -79,10 +79,6 @@ impl Reverb {
 
     fn refresh(&mut self) {
         let scale = self.sr / 44100.0;
-        #[expect(
-            clippy::needless_range_loop,
-            reason = "the index walks several parallel arrays"
-        )]
         for i in 0..LINES {
             self.delays[i] = BASE_DELAYS[i] * scale * (0.35 + self.size * 3.0);
             self.damp[i].set_cutoff(self.damping, self.sr);

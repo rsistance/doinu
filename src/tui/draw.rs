@@ -2032,7 +2032,7 @@ fn lane_row(
     p.hit(name_rect, Target::LaneName(li));
 
     let lane_bars = lane.bars.len().max(1) as f32;
-    let play = playing_here.then(|| (app.play_beat / bpb as f32) % lane_bars);
+    let play = playing_here.then_some((app.play_beat / bpb as f32) % lane_bars);
     for b in 0..grid.visible {
         let bar_i = grid.first_bar + b;
         let Some(bar) = lane.bars.get(bar_i) else {
@@ -2167,7 +2167,7 @@ fn piano_roll(app: &App, p: &mut Painter, r: Rect, grid: &Grid, lane: &Lane, pla
 
     // Which rows sound at each step, holds included.
     let lane_bars = lane.bars.len().max(1) as f32;
-    let play = playing_here.then(|| (app.play_beat / bpb as f32) % lane_bars);
+    let play = playing_here.then_some((app.play_beat / bpb as f32) % lane_bars);
     let mut carried: Vec<usize> = Vec::new();
     let mut lit: Vec<Vec<Vec<(usize, bool)>>> = Vec::new();
     for bar in &lane.bars {

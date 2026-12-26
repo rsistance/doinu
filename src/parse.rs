@@ -723,7 +723,7 @@ fn nearest<'a>(name: &str, options: impl Iterator<Item = &'a str>) -> String {
 pub fn parse_beats(v: &str) -> Option<f32> {
     if let Some((a, b)) = v.split_once('/') {
         let (a, b): (f32, f32) = (a.parse().ok()?, b.parse().ok()?);
-        (b > 0.0).then(|| a / b * 4.0)
+        (b > 0.0).then_some(a / b * 4.0)
     } else {
         v.parse().ok()
     }
