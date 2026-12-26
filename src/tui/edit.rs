@@ -386,144 +386,6 @@ pub fn regrid(bar: &mut Vec<Step>, n: usize) -> usize {
     lost
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::parse::{load, parse};
-    use crate::write::write;
-
-    #[test]
-    fn regrid_keeps_notes_and_their_lengths() {
-        let steps = |text: &str| -> Vec<Step> {
-            text.split_whitespace()
-                .flat_map(|t| crate::parse::parse_step(t).unwrap())
-                .collect()
-        };
-        let shown = |bar: &[Step]| -> String {
-            bar.iter()
-                .map(crate::write::step)
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        let mut bar = steps("1 _ . 3 . . 5 _");
-        assert_eq!(regrid(&mut bar, 16), 0);
-        assert_eq!(shown(&bar), "1 _ _ _ . . 3 _ . . . . 5 _ _ _");
-        assert_eq!(regrid(&mut bar, 8), 0);
-        assert_eq!(shown(&bar), "1 _ . 3 . . 5 _");
-        // Sixteenths onto a triplet grid: neighbours collide and one is lost.
-        let mut busy = steps("x x x x x x x x x x x x x x x x");
-        let lost = regrid(&mut busy, 12);
-        assert_eq!(busy.len(), 12);
-        assert!(lost > 0 && lost <= 4, "{lost}");
-    }
-
-    fn song() -> Song {
-        load("inst kick kick.808\ninst bass bass.sub cutoff=0.5 level=-2\npattern a\n  kick x . x .\n  bass 1 . 5 .\npattern b\n  bass 1 1 1 1\nsong\n  one: a\n  two: a b -kick\n").unwrap()
-    }
-
-    fn reparses(song: &Song) {
-        let (_, diags) = parse(&write(song));
-        assert!(diags.is_empty(), "{diags:?}\n{}", write(song));
-    }
-
-    #[test]
-    fn clips_are_found_by_track_and_section() {
-        let s = song();
-        assert_eq!(clip_at(&s, 0, 0), Some((0, 0)));
-        assert_eq!(clip_at(&s, 0, 1), Some((0, 1)));
-        assert_eq!(clip_at(&s, 5, 0), None);
-    }
-
-    #[test]
-    fn tracks_can_be_added_swapped_and_removed() {
-        let mut s = song();
-        let t = add_track(&mut s, sounds::find("bass.acid").unwrap());
-        assert_eq!(s.insts[t].name, "acid");
-        let t2 = add_track(&mut s, sounds::find("bass.acid").unwrap());
-        assert_eq!(s.insts[t2].name, "acid2");
-        set_sound(&mut s, 1, sounds::find("bass.finger").unwrap());
-        // `level` is a mixer knob and stays; `cutoff` 0.5 is valid for the new sound too.
-        assert_eq!(s.insts[1].opt("level"), Some(-2.0));
-        reparses(&s);
-        remove_track(&mut s, 1);
-        // Pattern `b` had only a bass lane, so it goes, and so does its place in the song.
-        assert!(s.pattern("b").is_none());
-        assert_eq!(s.rows[1].patterns, vec!["a"]);
-        reparses(&s);
-        remove_track(&mut s, 0);
-        reparses(&s);
-    }
-
-    #[test]
-    fn clips_can_be_created_in_empty_slots() {
-        let mut s = song();
-        let t = add_track(&mut s, sounds::find("hat.closed").unwrap());
-        let p = create_clip(&mut s, 0, t).unwrap();
-        assert_eq!(s.patterns[p].name, "hat_one");
-        assert_eq!(clip_at(&s, 0, t), Some((p, 0)));
-        assert_eq!(s.patterns[p].lanes[0].bars[0].len(), 16);
-        reparses(&s);
-    }
-
-    #[test]
-    fn scrolling_walks_the_scale_across_octaves() {
-        let d = |degree, octave| Pitch::Degree {
-            degree,
-            alter: 0,
-            octave,
-        };
-        assert_eq!(nudge_pitch(d(7, 0), 1, 7), d(1, 1));
-        assert_eq!(nudge_pitch(d(1, 0), -1, 7), d(7, -1));
-        assert_eq!(nudge_pitch(d(5, 0), 1, 5), d(1, 1));
-        assert_eq!(
-            nudge_pitch(
-                Pitch::Tone {
-                    index: 4,
-                    octave: 0
-                },
-                1,
-                7
-            ),
-            Pitch::Tone {
-                index: 1,
-                octave: 1
-            }
-        );
-        let mut step = Step::rest();
-        nudge_step(&mut step, 1, 7, false);
-        assert_eq!(step.cell, Cell::Notes(vec![d(1, 0)]));
-        let mut hit = Step::new(Cell::Hit);
-        nudge_step(&mut hit, 1, 7, true);
-        assert_eq!(hit.vel, Some(127));
-    }
-
-    #[test]
-    fn resizing_a_bar_keeps_its_rhythm() {
-        let mut s = song();
-        let bar = &mut s.patterns[0].lanes[0].bars[0];
-        resize_bar(bar, true, true);
-        assert_eq!(
-            crate::write::lane_body(&s.patterns[0].lanes[0]),
-            "x... x..."
-        );
-        let bar = &mut s.patterns[0].lanes[0].bars[0];
-        resize_bar(bar, false, true);
-        assert_eq!(crate::write::lane_body(&s.patterns[0].lanes[0]), "x . x .");
-    }
-
-    #[test]
-    fn sections_can_be_duplicated_and_muted() {
-        let mut s = song();
-        let r = duplicate_row(&mut s, 0).unwrap();
-        assert_eq!(s.rows[r].name, "one2");
-        toggle_row_mute(&mut s, r, 0);
-        assert_eq!(s.rows[r].mutes, vec!["kick"]);
-        toggle_row_mute(&mut s, r, 0);
-        assert!(s.rows[r].mutes.is_empty());
-        reparses(&s);
-    }
-}
-
 /// A change made to every note of one lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaneTool {
@@ -660,5 +522,143 @@ pub fn lane_tool(lane: &mut Lane, tool: LaneTool, scale: i32) {
                 *step = Step::rest();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::{load, parse};
+    use crate::write::write;
+
+    #[test]
+    fn regrid_keeps_notes_and_their_lengths() {
+        let steps = |text: &str| -> Vec<Step> {
+            text.split_whitespace()
+                .flat_map(|t| crate::parse::parse_step(t).unwrap())
+                .collect()
+        };
+        let shown = |bar: &[Step]| -> String {
+            bar.iter()
+                .map(crate::write::step)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut bar = steps("1 _ . 3 . . 5 _");
+        assert_eq!(regrid(&mut bar, 16), 0);
+        assert_eq!(shown(&bar), "1 _ _ _ . . 3 _ . . . . 5 _ _ _");
+        assert_eq!(regrid(&mut bar, 8), 0);
+        assert_eq!(shown(&bar), "1 _ . 3 . . 5 _");
+        // Sixteenths onto a triplet grid: neighbours collide and one is lost.
+        let mut busy = steps("x x x x x x x x x x x x x x x x");
+        let lost = regrid(&mut busy, 12);
+        assert_eq!(busy.len(), 12);
+        assert!(lost > 0 && lost <= 4, "{lost}");
+    }
+
+    fn song() -> Song {
+        load("inst kick kick.808\ninst bass bass.sub cutoff=0.5 level=-2\npattern a\n  kick x . x .\n  bass 1 . 5 .\npattern b\n  bass 1 1 1 1\nsong\n  one: a\n  two: a b -kick\n").unwrap()
+    }
+
+    fn reparses(song: &Song) {
+        let (_, diags) = parse(&write(song));
+        assert!(diags.is_empty(), "{diags:?}\n{}", write(song));
+    }
+
+    #[test]
+    fn clips_are_found_by_track_and_section() {
+        let s = song();
+        assert_eq!(clip_at(&s, 0, 0), Some((0, 0)));
+        assert_eq!(clip_at(&s, 0, 1), Some((0, 1)));
+        assert_eq!(clip_at(&s, 5, 0), None);
+    }
+
+    #[test]
+    fn tracks_can_be_added_swapped_and_removed() {
+        let mut s = song();
+        let t = add_track(&mut s, sounds::find("bass.acid").unwrap());
+        assert_eq!(s.insts[t].name, "acid");
+        let t2 = add_track(&mut s, sounds::find("bass.acid").unwrap());
+        assert_eq!(s.insts[t2].name, "acid2");
+        set_sound(&mut s, 1, sounds::find("bass.finger").unwrap());
+        // `level` is a mixer knob and stays; `cutoff` 0.5 is valid for the new sound too.
+        assert_eq!(s.insts[1].opt("level"), Some(-2.0));
+        reparses(&s);
+        remove_track(&mut s, 1);
+        // Pattern `b` had only a bass lane, so it goes, and so does its place in the song.
+        assert!(s.pattern("b").is_none());
+        assert_eq!(s.rows[1].patterns, vec!["a"]);
+        reparses(&s);
+        remove_track(&mut s, 0);
+        reparses(&s);
+    }
+
+    #[test]
+    fn clips_can_be_created_in_empty_slots() {
+        let mut s = song();
+        let t = add_track(&mut s, sounds::find("hat.closed").unwrap());
+        let p = create_clip(&mut s, 0, t).unwrap();
+        assert_eq!(s.patterns[p].name, "hat_one");
+        assert_eq!(clip_at(&s, 0, t), Some((p, 0)));
+        assert_eq!(s.patterns[p].lanes[0].bars[0].len(), 16);
+        reparses(&s);
+    }
+
+    #[test]
+    fn scrolling_walks_the_scale_across_octaves() {
+        let d = |degree, octave| Pitch::Degree {
+            degree,
+            alter: 0,
+            octave,
+        };
+        assert_eq!(nudge_pitch(d(7, 0), 1, 7), d(1, 1));
+        assert_eq!(nudge_pitch(d(1, 0), -1, 7), d(7, -1));
+        assert_eq!(nudge_pitch(d(5, 0), 1, 5), d(1, 1));
+        assert_eq!(
+            nudge_pitch(
+                Pitch::Tone {
+                    index: 4,
+                    octave: 0
+                },
+                1,
+                7
+            ),
+            Pitch::Tone {
+                index: 1,
+                octave: 1
+            }
+        );
+        let mut step = Step::rest();
+        nudge_step(&mut step, 1, 7, false);
+        assert_eq!(step.cell, Cell::Notes(vec![d(1, 0)]));
+        let mut hit = Step::new(Cell::Hit);
+        nudge_step(&mut hit, 1, 7, true);
+        assert_eq!(hit.vel, Some(127));
+    }
+
+    #[test]
+    fn resizing_a_bar_keeps_its_rhythm() {
+        let mut s = song();
+        let bar = &mut s.patterns[0].lanes[0].bars[0];
+        resize_bar(bar, true, true);
+        assert_eq!(
+            crate::write::lane_body(&s.patterns[0].lanes[0]),
+            "x... x..."
+        );
+        let bar = &mut s.patterns[0].lanes[0].bars[0];
+        resize_bar(bar, false, true);
+        assert_eq!(crate::write::lane_body(&s.patterns[0].lanes[0]), "x . x .");
+    }
+
+    #[test]
+    fn sections_can_be_duplicated_and_muted() {
+        let mut s = song();
+        let r = duplicate_row(&mut s, 0).unwrap();
+        assert_eq!(s.rows[r].name, "one2");
+        toggle_row_mute(&mut s, r, 0);
+        assert_eq!(s.rows[r].mutes, vec!["kick"]);
+        toggle_row_mute(&mut s, r, 0);
+        assert!(s.rows[r].mutes.is_empty());
+        reparses(&s);
     }
 }

@@ -255,10 +255,6 @@ impl FmVoice {
             self.control -= 1;
 
             let mut e = [0.0f32; 4];
-            #[expect(
-                clippy::needless_range_loop,
-                reason = "the index walks several parallel arrays"
-            )]
             for i in 0..4 {
                 e[i] = self.envs[i].tick() * self.gains[i];
                 let ph = self.phases[i] + self.incs[i];

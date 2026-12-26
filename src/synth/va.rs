@@ -386,9 +386,9 @@ impl VaVoice {
 
         let pitch = self.pitch + lfo * p.lfo_pitch;
         let nyquist = 0.45;
-        for u in 0..n {
+        for (u, dt) in self.dts.iter_mut().enumerate().take(n) {
             let cents = unison_pos(u, n) * p.detune * 0.5;
-            self.dts[u] = (midi_to_hz(pitch + cents / 100.0) / sr).min(nyquist);
+            *dt = (midi_to_hz(pitch + cents / 100.0) / sr).min(nyquist);
         }
         self.dt2 = (midi_to_hz(pitch + p.osc2_semi + p.osc2_cents / 100.0) / sr).min(nyquist);
         self.dt_sub = midi_to_hz(pitch - 12.0) / sr;
@@ -438,10 +438,6 @@ impl VaVoice {
 
             let mut sl = 0.0;
             let mut sr_ = 0.0;
-            #[expect(
-                clippy::needless_range_loop,
-                reason = "the index walks several parallel arrays"
-            )]
             for u in 0..n {
                 let dt = self.dts[u];
                 let s = osc(p.osc1, self.phases[u], dt, self.pw, table);
