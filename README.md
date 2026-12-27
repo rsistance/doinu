@@ -196,8 +196,8 @@ engine plays your own.
 - Audio files other than WAV.
 - First and second endings; tempo that glides from one value to another.
 
-The DSP primitives, the reverb and the chord tables began in
-[durundi](https://github.com/enekos/durundi).
+The DSP primitives, the reverb and the chord tables began in an earlier
+project by the same author.
 
 ## Building and contributing
 
