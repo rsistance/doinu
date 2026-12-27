@@ -5,6 +5,8 @@ edition = "2024"
 rust-version = "1.85"
 description = "A terminal tracker and agentic music station: text songs, a built-in sound library, and a mix report for agents that cannot hear"
 license = "MIT"
+repository = "https://github.com/rsistance/doinu"
+readme = "README.md"
 
 [workspace]
 members = ["plugin"]

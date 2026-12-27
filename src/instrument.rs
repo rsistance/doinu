@@ -17,7 +17,7 @@ pub const SOUND: u32 = 0;
 
 /// The mixer knobs offered, each with an id that never changes: projects
 /// remember their automation by it. New ones go at the end.
-const MIXER: [(u32, &str); 22] = [
+const MIXER: [(u32, &str); 23] = [
     (1, "level"),
     (2, "pan"),
     (3, "tune"),
@@ -40,6 +40,7 @@ const MIXER: [(u32, &str); 22] = [
     (20, "human"),
     (21, "mono"),
     (22, "oct"),
+    (23, "amp"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +81,7 @@ static PARAMS: LazyLock<Vec<Param>> = LazyLock::new(|| {
         // Relative to the sound, whose own setting differs per sound.
         let (min, max, default) = match name {
             "oct" => (-3.0, 3.0, 0.0),
-            "chorus" | "mono" => (-1.0, 1.0, 0.0),
+            "chorus" | "amp" | "mono" => (-1.0, 1.0, 0.0),
             "eqfreq" => (min, max, 1000.0),
             "eqq" => (min, max, 1.0),
             "ratio" => (min, max, 4.0),
@@ -213,6 +214,7 @@ pub struct Loaded {
 struct Own {
     gain: f32,
     chorus: f32,
+    amp: f32,
     mono: bool,
     human: (f32, f32),
 }
@@ -239,6 +241,7 @@ impl Loaded {
             own: Own {
                 gain: channel.gain,
                 chorus: channel.chorus,
+                amp: channel.amp,
                 mono: channel.mono,
                 human: (channel.human_ms, channel.human_vel),
             },
@@ -361,6 +364,7 @@ impl Instrument {
                 "makeup" => ch.comp.makeup = v,
                 "crush" => ch.crush = v,
                 "chorus" => ch.chorus = (own.chorus + v).clamp(0.0, 1.0),
+                "amp" => ch.amp = (own.amp + v).clamp(0.0, 1.0),
                 "reverb" => ch.reverb = v,
                 "delay" => ch.delay = v,
                 "human" => {
@@ -542,6 +546,7 @@ mod tests {
             ("reverb", 0.5),
             ("delay", 0.5),
             ("chorus", 1.0),
+            ("amp", 0.6),
             ("comp", -30.0),
         ] {
             values[at(name)] = v;

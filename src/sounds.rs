@@ -120,6 +120,7 @@ pub struct Sound {
     pub delay: f32,
     pub duck: f32,
     pub chorus: f32,
+    pub amp: f32,
 }
 
 impl Sound {
@@ -138,6 +139,7 @@ impl Sound {
             delay: d.delay,
             duck: d.duck,
             chorus: 0.0,
+            amp: 0.0,
         }
     }
 
@@ -178,6 +180,11 @@ impl Sound {
 
     fn cho(mut self, amount: f32) -> Self {
         self.chorus = amount;
+        self
+    }
+
+    fn amp(mut self, amount: f32) -> Self {
+        self.amp = amount;
         self
     }
 
@@ -254,6 +261,12 @@ pub const CHANNEL_KNOBS: &[(&str, f32, f32, &str)] = &[
     ),
     ("comprel", 10.0, 2000.0, "milliseconds to let go"),
     ("makeup", 0.0, 24.0, "dB added back after the compressor"),
+    (
+        "amp",
+        0.0,
+        1.0,
+        "guitar amp and speaker: 0.1 clean, 0.4 crunch, 0.9 fuzz; 0 is off",
+    ),
     ("chorus", 0.0, 1.0, "stereo thickening"),
     ("crush", 0.0, 1.0, "bit and sample-rate reduction"),
     (
@@ -293,6 +306,7 @@ pub fn channel_default(name: &str, sound: &Sound) -> f32 {
         "duck" => sound.duck,
         "duckrel" => 110.0,
         "chorus" => sound.chorus,
+        "amp" => sound.amp,
         "oct" => sound.octave as f32,
         "gate" | "eqq" => 1.0,
         "eqfreq" => 1000.0,
@@ -2618,6 +2632,84 @@ fn build() -> Vec<Sound> {
     .lvl(-12.0)
     .rev(0.0)
     .del(0.0));
+
+    // The electric guitars come last: a plugin project remembers a sound by
+    // its place in this list.
+    add(Sound::new(
+        "guitar.clean",
+        Pluck,
+        "electric guitar, clean and bright",
+        pluck(PluckPatch {
+            decay: 3.0,
+            bright: 0.75,
+            damp: 0.3,
+            pick: 0.14,
+            body: 0.9,
+            ..k()
+        }),
+    )
+    .amp(0.12));
+    add(Sound::new(
+        "guitar.chorus",
+        Pluck,
+        "cold chorused electric guitar",
+        pluck(PluckPatch {
+            decay: 3.5,
+            bright: 0.8,
+            damp: 0.22,
+            pick: 0.12,
+            body: 0.95,
+            ..k()
+        }),
+    )
+    .amp(0.12)
+    .cho(0.7)
+    .del(0.3));
+    add(Sound::new(
+        "guitar.crunch",
+        Pluck,
+        "electric guitar through a hot amp: riffs and stabs",
+        pluck(PluckPatch {
+            decay: 2.5,
+            bright: 0.7,
+            damp: 0.35,
+            pick: 0.16,
+            body: 0.9,
+            release: 0.08,
+            ..k()
+        }),
+    )
+    .amp(0.45));
+    add(Sound::new(
+        "guitar.fuzz",
+        Pluck,
+        "wall of saturated electric guitar",
+        pluck(PluckPatch {
+            decay: 5.0,
+            bright: 0.7,
+            damp: 0.3,
+            pick: 0.2,
+            body: 0.9,
+            ..k()
+        }),
+    )
+    .amp(0.9));
+    add(Sound::new(
+        "bass.pick",
+        Bass,
+        "electric bass played hard with a pick, through an amp",
+        pluck(PluckPatch {
+            decay: 2.2,
+            bright: 0.45,
+            damp: 0.4,
+            pick: 0.12,
+            body: 0.65,
+            release: 0.1,
+            sub: 1.0,
+            ..k()
+        }),
+    )
+    .amp(0.25));
 
     for sound in &mut s {
         if let Role::Lead | Role::Bass = sound.role {

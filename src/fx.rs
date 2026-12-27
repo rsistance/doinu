@@ -1,7 +1,7 @@
 //! Channel-strip and master effects: tempo delay, chorus, bit crusher, glue
 //! compressor, look-ahead limiter, and the band meter the mix report reads.
 
-use crate::dsp::{DelayLine, Lfo, OnePole, Svf, flush};
+use crate::dsp::{DcBlock, DelayLine, Lfo, OnePole, Svf, flush, soft_clip};
 
 /// Stereo ping-pong delay with a darkening, thinning feedback path so
 /// repeats recede instead of piling up.
@@ -157,6 +157,96 @@ impl Crusher {
             self.hold_r = (r * steps).round() / steps;
         }
         (self.hold_l, self.hold_r)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct AmpSide {
+    tight: Svf,
+    dc: DcBlock,
+    rumble: Svf,
+    bite: Svf,
+    cone: [Svf; 2],
+    split: [Svf; 2],
+    prev: f32,
+}
+
+impl AmpSide {
+    fn set(&mut self, sr: f32) {
+        self.tight.set(110.0, 0.707, sr);
+        self.rumble.set(75.0, 0.707, sr);
+        self.bite.set(2400.0, 0.9, sr);
+        self.cone[0].set(4800.0, 0.54, sr);
+        self.cone[1].set(4800.0, 1.31, sr);
+        for f in &mut self.split {
+            f.set(260.0, 0.5, sr);
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, x: f32, pre: f32, norm: f32, bass: bool) -> f32 {
+        // Off-centre clipping, as one valve does it, gives even harmonics.
+        const BIAS: f32 = 0.18;
+        // A bass keeps its bottom clean beside the amp, as players record it.
+        // The two paths meet at one frequency, half a turn apart there, so
+        // one is flipped to make them add.
+        let clean = if bass {
+            self.split[0].lowpass(x) * 1.4
+        } else {
+            0.0
+        };
+        let x = self.tight.highpass(x) * pre;
+        // Twice the rate through the valve folds less of the fizz back down.
+        let mid = (x + self.prev) * 0.5;
+        self.prev = x;
+        let hot = (soft_clip(x + BIAS) + soft_clip(mid + BIAS)) * 0.5 - soft_clip(BIAS);
+        let y = self.rumble.highpass(self.dc.process(hot) * norm);
+        let y = y + self.bite.bandpass(y) * 0.6;
+        let y = self.cone[0].lowpass(y);
+        let y = self.cone[1].lowpass(y);
+        flush(if bass {
+            clean - self.split[1].highpass(y)
+        } else {
+            y
+        })
+    }
+}
+
+/// A guitar amplifier and its speaker. It works on the whole channel, so the
+/// notes of a chord distort against each other, as they do through a real one.
+#[derive(Clone, Copy, Debug)]
+pub struct Amp {
+    sides: [AmpSide; 2],
+}
+
+impl Amp {
+    /// The level the gain stage is matched at, about a held chord.
+    const REFERENCE: f32 = 0.3;
+
+    pub fn new(sr: f32) -> Self {
+        let mut side = AmpSide::default();
+        side.set(sr);
+        Self { sides: [side; 2] }
+    }
+
+    /// `amount` 0..1 runs from clean through crunch to fuzz. `trim` is the
+    /// gain that brings the sound to the library's level, so every sound
+    /// meets the amp equally hot. `bass` keeps the low end clean beside it.
+    pub fn process(&mut self, amount: f32, trim: f32, bass: bool, l: &mut [f32], r: &mut [f32]) {
+        let amount = amount.clamp(0.0, 1.0);
+        let trim = trim.max(1e-4);
+        let gain = 1.0 + 70.0 * amount * amount;
+        let norm = Self::REFERENCE / soft_clip(Self::REFERENCE * gain) * (1.0 - amount * 0.3);
+        // The first tenth of the knob fades the amp in, so a sweep from 0
+        // does not click.
+        let wet = (amount * 10.0).min(1.0);
+        let [left, right] = &mut self.sides;
+        for (side, buf) in [(left, l), (right, r)] {
+            for x in buf {
+                let y = side.process(*x * trim, gain, norm, bass) / trim;
+                *x += (y - *x) * wet;
+            }
+        }
     }
 }
 
@@ -370,6 +460,78 @@ mod tests {
         }
         assert!(peak <= 0.8901, "{peak}");
         assert!(lim.min_gain < 0.3);
+    }
+
+    fn through_amp(amount: f32, hz: &[f32], level: f32) -> Vec<f32> {
+        through(amount, hz, level, false)
+    }
+
+    fn through(amount: f32, hz: &[f32], level: f32, bass: bool) -> Vec<f32> {
+        let sr = 48000.0;
+        let mut amp = Amp::new(sr);
+        let mut l: Vec<f32> = (0..48000)
+            .map(|i| {
+                let t = i as f32 / sr;
+                hz.iter().map(|h| (TAU * h * t).sin()).sum::<f32>() * level
+            })
+            .collect();
+        let mut r = l.clone();
+        amp.process(amount, 1.0, bass, &mut l, &mut r);
+        assert_eq!(l, r);
+        l.split_off(24000)
+    }
+
+    fn tone(x: &[f32], hz: f32) -> f32 {
+        let (mut s, mut c) = (0.0, 0.0);
+        for (i, v) in x.iter().enumerate() {
+            let p = TAU * hz * i as f32 / 48000.0;
+            s += v * p.sin();
+            c += v * p.cos();
+        }
+        (s * s + c * c).sqrt() * 2.0 / x.len() as f32
+    }
+
+    #[test]
+    fn amp_at_zero_changes_nothing() {
+        let x = through_amp(0.0, &[220.0], 0.3);
+        let dry: Vec<f32> = (24000..48000)
+            .map(|i| (TAU * 220.0 * (i as f32 / 48000.0)).sin() * 0.3)
+            .collect();
+        assert_eq!(x, dry);
+    }
+
+    #[test]
+    fn amp_distorts_a_chord_as_one_signal() {
+        // 400 and 600 Hz make 200 Hz only when they are clipped together.
+        let clean = tone(&through_amp(0.1, &[400.0, 600.0], 0.15), 200.0);
+        let hot = tone(&through_amp(0.8, &[400.0, 600.0], 0.15), 200.0);
+        assert!(hot > 0.01 && hot > clean * 5.0, "{clean} → {hot}");
+    }
+
+    #[test]
+    fn amp_leaves_a_bass_its_low_end() {
+        let guitar = tone(&through(0.25, &[55.0], 0.3, false), 55.0);
+        let bass = tone(&through(0.25, &[55.0], 0.3, true), 55.0);
+        assert!(bass > 0.25 && bass > guitar * 1.5, "{guitar} → {bass}");
+        // No hole where the clean and the amplified paths meet.
+        for hz in [120.0, 180.0, 260.0, 350.0] {
+            let level = tone(&through(0.25, &[hz], 0.3, true), hz);
+            assert!(level > 0.17, "{hz} Hz: {level}");
+        }
+    }
+
+    #[test]
+    fn amp_keeps_its_level_and_its_speaker_drops_the_fizz() {
+        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        let dry = 0.3 / 2f32.sqrt();
+        for amount in [0.1, 0.3, 0.6, 1.0] {
+            let x = through_amp(amount, &[330.0], 0.3);
+            let db = 20.0 * (rms(&x) / dry).log10();
+            assert!(db.abs() < 5.0, "amp {amount}: {db:.1} dB");
+            assert!(x.iter().all(|v| v.is_finite() && v.abs() < 1.0));
+        }
+        let top = rms(&through_amp(0.1, &[12000.0], 0.3));
+        assert!(top < dry * 0.05, "{top}");
     }
 
     #[test]

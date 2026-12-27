@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::dsp::{Rng, Svf, decay_coef};
-use crate::fx::{BandMeter, Chorus, Crusher, Glue, Limiter, PingPong};
+use crate::fx::{Amp, BandMeter, Chorus, Crusher, Glue, Limiter, PingPong};
 use crate::model::Curve;
 use crate::reverb::Reverb;
 use crate::sounds::Role;
@@ -54,6 +54,8 @@ pub struct Channel {
     pub locut: f32,
     /// Lowpass in Hz, 0 for none.
     pub hicut: f32,
+    /// Guitar amplifier and speaker, 0 for none.
+    pub amp: f32,
     pub crush: f32,
     pub chorus: f32,
     pub mono: bool,
@@ -135,6 +137,7 @@ pub enum MoveKnob {
     EqHigh,
     /// The compressor's threshold.
     Comp,
+    Amp,
     Crush,
     Chorus,
     /// A knob of the sound itself, by name.
@@ -193,6 +196,7 @@ struct Mix {
     duck: f32,
     eq: EqCfg,
     comp: CompCfg,
+    amp: f32,
     crush: f32,
     chorus: f32,
 }
@@ -372,6 +376,7 @@ fn moved(ch: &Channel, index: usize, row: Option<&Row>, along: f32) -> Mix {
         duck: ch.duck,
         eq: ch.eq,
         comp: ch.comp,
+        amp: ch.amp,
         crush: ch.crush,
         chorus: ch.chorus,
     };
@@ -392,6 +397,7 @@ fn moved(ch: &Channel, index: usize, row: Option<&Row>, along: f32) -> Mix {
             MoveKnob::EqFreq => m.eq.mid_hz = mv.ratio(along, 1000.0),
             MoveKnob::EqHigh => m.eq.high = mv.line(along),
             MoveKnob::Comp => m.comp.threshold = mv.line(along),
+            MoveKnob::Amp => m.amp = mv.line(along),
             MoveKnob::Crush => m.crush = mv.line(along),
             MoveKnob::Chorus => m.chorus = mv.line(along),
             MoveKnob::Sound(_) => {}
@@ -474,6 +480,7 @@ struct Strip {
     hicut: [Svf; 2],
     chorus: Chorus,
     crusher: Crusher,
+    amp: Amp,
     eq: Eq,
     comp: Comp,
     /// How far down this channel is pushed now, 1 right after a trigger.
@@ -491,6 +498,7 @@ impl Strip {
             hicut: [Svf::default(); 2],
             chorus: Chorus::new(sr),
             crusher: Crusher::default(),
+            amp: Amp::new(sr),
             eq: Eq::new(sr),
             comp: Comp::new(),
             duck: 0.0,
@@ -504,6 +512,7 @@ impl Strip {
         self.hicut = [Svf::default(); 2];
         self.chorus.reset(sr);
         self.crusher = Crusher::default();
+        self.amp = Amp::new(sr);
         self.eq = Eq::new(sr);
         self.comp = Comp::new();
         (self.duck, self.last_pitch, self.gain) = (0.0, 60.0, 0.0);
@@ -1306,6 +1315,15 @@ impl Engine {
                 }
             }
             strip.eq.set(ch_mix.eq, self.sr);
+            if ch_mix.amp > 0.0 {
+                strip.amp.process(
+                    ch_mix.amp,
+                    ch.trim,
+                    ch.role == Role::Bass,
+                    &mut strip.l[..n],
+                    &mut strip.r[..n],
+                );
+            }
             for k in 0..n {
                 let (mut l, mut r) = (strip.l[k], strip.r[k]);
                 if ch_mix.locut > 0.0 {
