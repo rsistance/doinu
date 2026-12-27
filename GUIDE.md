@@ -83,7 +83,7 @@ library. `doinu sounds` lists all of them; `doinu sounds bass` filters;
 `doinu sounds bass.acid` shows one sound's knobs with their ranges.
 
 Sounds are named `family.variant`: `kick.*`, `snare.*`, `clap.*`, `hat.*`,
-`tom.*`, `bass.*`, `lead.*`, `pad.*`, `keys.*`, `pluck.*`, `bell.*`, `fx.*`,
+`tom.*`, `bass.*`, `lead.*`, `pad.*`, `keys.*`, `pluck.*`, `guitar.*`, `bell.*`, `fx.*`,
 plus `rim`, `snap`, `shaker`, `tamb`, `ride`, `crash`, `cowbell`, `clave`.
 
 Every sound is loudness-matched and has a sensible place in the mix already
@@ -106,6 +106,7 @@ Mixer knobs, on every instrument:
 | `eqmid`, `eqfreq`, `eqq` | −18…18, Hz, 0.3…8 | dB around a frequency, and how narrow: cut mud with `eqmid=-4 eqfreq=300`, add bite with `eqmid=3 eqfreq=3000` |
 | `comp` | −60…0 | compressor threshold in dB; 0 is off. Sounds peak around −5, so −15 to −25 is where it starts to work |
 | `ratio`, `compatt`, `comprel`, `makeup` | 1…20, ms, ms, dB | how hard it holds (4), how soon it grabs (10), how soon it lets go (120), gain added back (0). A slow `compatt` of 30 keeps a drum's hit |
+| `amp` | 0…1 | guitar amplifier and speaker on the whole channel, so chords growl together: 0.1 clean, 0.4 crunch, 0.9 fuzz. The `guitar.*` sounds and `bass.pick` come with it on; it works on synths and drums too |
 | `chorus`, `crush` | 0…1 | stereo thickening / lo-fi grit |
 | `human` | 0…1 | random timing and velocity; 0 is a machine |
 | `swing` | 0.5…0.75 | this instrument's own swing, when it should differ from the song's (swung hats over straight kicks); 0 follows the song |
@@ -287,7 +288,7 @@ everything back.
 `INSTRUMENT.KNOB=FROM>TO` moves a knob across the section — across all its
 repeats, so `x4` makes one long sweep. One number holds the knob there for the
 section. Mixer knobs: `level`, `hicut`, `locut`, `reverb`, `delay`, `pan`,
-`duck`, `crush`, `chorus`, `eqlow`, `eqmid`, `eqfreq`, `eqhigh`, `comp`. The sound's own knobs move too — `cutoff`, `res`,
+`duck`, `amp`, `crush`, `chorus`, `eqlow`, `eqmid`, `eqfreq`, `eqhigh`, `comp`. The sound's own knobs move too — `cutoff`, `res`,
 `drive`, `decay`, `wobble` and whatever else `doinu sounds NAME` lists — which
 is how an acid line opens or a pad blooms. This is how a track breathes:
 

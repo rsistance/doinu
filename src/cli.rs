@@ -227,7 +227,7 @@ fn analyze(path: &Path) -> Result<i32> {
     println!("{}", summary(&song));
     let program = Arc::new(compile(&song));
     println!("{}", crate::analyze::harmony_report(&song, &program));
-    let r = render(&program, 900.0);
+    let r = render(&program, 1800.0);
     println!("{}", mix_report(&program, &r));
     Ok(0)
 }

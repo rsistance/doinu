@@ -110,6 +110,7 @@ pub fn build_channel(song: &Song, inst: usize) -> Option<Channel> {
         },
         locut: i.opt("locut").unwrap_or(0.0),
         hicut: i.opt("hicut").unwrap_or(0.0),
+        amp: i.opt("amp").unwrap_or(sound.amp),
         crush: i.opt("crush").unwrap_or(0.0),
         chorus: i.opt("chorus").unwrap_or(sound.chorus),
         mono: i.opt("mono").map_or(sound.mono, |m| m >= 0.5),
@@ -500,6 +501,7 @@ fn compile_row(song: &Song, row: &SongRow) -> Row {
                 "eqfreq" => MoveKnob::EqFreq,
                 "eqhigh" => MoveKnob::EqHigh,
                 "comp" => MoveKnob::Comp,
+                "amp" => MoveKnob::Amp,
                 "crush" => MoveKnob::Crush,
                 "chorus" => MoveKnob::Chorus,
                 own => {

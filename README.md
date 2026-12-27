@@ -5,7 +5,7 @@ that sounds good on the first try — and a person can then play with it using
 the mouse. *Doinu* is Basque for melody.
 
 ```
-cargo install --path .
+cargo install --git https://github.com/rsistance/doinu doinu
 doinu new house -o night.doinu     # a full starter song
 doinu night.doinu                  # open the tracker
 ```
@@ -59,9 +59,12 @@ song
 - **Hard to write a wrong note.** Notes are scale degrees (`1`–`7`) and chord
   tones (`@1`, `@3`, `@` for the whole voiced chord) over a progression, so
   they follow the `key` line and the chord under them.
-- **125 sounds, mixed for you.** Every sound is loudness-calibrated and sits
+- **130 sounds, mixed for you.** Every sound is loudness-calibrated and sits
   at a level, register and reverb send that suits its role. Kicks duck the
   bass; a glue compressor and limiter sit on the master.
+- **Electric guitars and an amp.** `guitar.clean`, `.chorus`, `.crunch`, `.fuzz`
+  and `bass.pick` play through a modelled amplifier and speaker. `amp=0.4` puts
+  any other instrument through it.
 - **`doinu check FILE`** lists every mistake with its line and the fix:
   unknown sounds (with the nearest real ones), miscounted bars, notes out of
   key or range, chords on a mono sound.
@@ -195,3 +198,22 @@ engine plays your own.
 
 The DSP primitives, the reverb and the chord tables began in
 [durundi](https://github.com/enekos/durundi).
+
+## Building and contributing
+
+Rust 1.85 or newer; on Linux also `libasound2-dev`. Before a pull request run
+what CI runs:
+
+```
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --release --workspace
+```
+
+New sounds and plugin parameters go at the end of their lists: DAW projects
+remember them by position and id.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The sample packs `doinu packs` downloads are not
+part of this repository and carry their own licences (CC0 or Unlicense).

@@ -359,9 +359,9 @@ impl std::fmt::Display for Sweep {
 }
 
 /// The mixer knobs a section may hold or move.
-pub const SWEEP_KNOBS: [&str; 14] = [
+pub const SWEEP_KNOBS: [&str; 15] = [
     "level", "hicut", "locut", "reverb", "delay", "pan", "duck", "crush", "chorus", "eqlow",
-    "eqmid", "eqfreq", "eqhigh", "comp",
+    "eqmid", "eqfreq", "eqhigh", "comp", "amp",
 ];
 
 /// Knobs of a recording that decide how it is cut up: those cannot move.
